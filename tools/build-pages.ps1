@@ -1,0 +1,598 @@
+﻿# =========================================================
+# 바른철거 - 서비스 / 지역 페이지 자동 생성 스크립트
+#
+# 실행 방법 (프로젝트 폴더에서):
+#   powershell -ExecutionPolicy Bypass -File tools\build-pages.ps1
+#
+# - 서비스/ 폴더와 지역/ 폴더를 지우고 새로 만듭니다.
+# - sitemap.xml 도 새로 만듭니다.
+# - 문구를 바꾸려면 이 파일의 내용을 고친 뒤 다시 실행하세요.
+# =========================================================
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
+$Site = 'https://demolish.co.kr'
+$Tel = '010-3946-3614'
+$Today = (Get-Date).ToString('yyyy-MM-dd')
+$Utf8 = New-Object System.Text.UTF8Encoding $false
+
+# ---------------------------------------------------------
+# 지역 데이터 (짧은이름 | 정식이름 | 시·군·구 목록)
+# 2026년 기준. 인천은 2026.7.1 행정체제 개편(제물포구·영종구·검단구) 반영.
+# ---------------------------------------------------------
+$RegionData = @'
+서울|서울특별시|종로구 중구 용산구 성동구 광진구 동대문구 중랑구 성북구 강북구 도봉구 노원구 은평구 서대문구 마포구 양천구 강서구 구로구 금천구 영등포구 동작구 관악구 서초구 강남구 송파구 강동구
+부산|부산광역시|중구 서구 동구 영도구 부산진구 동래구 남구 북구 해운대구 사하구 금정구 강서구 연제구 수영구 사상구 기장군
+대구|대구광역시|중구 동구 서구 남구 북구 수성구 달서구 달성군 군위군
+인천|인천광역시|제물포구 영종구 미추홀구 연수구 남동구 부평구 계양구 서구 검단구 강화군 옹진군
+광주|광주광역시|동구 서구 남구 북구 광산구
+대전|대전광역시|동구 중구 서구 유성구 대덕구
+울산|울산광역시|중구 남구 동구 북구 울주군
+세종|세종특별자치시|세종시
+경기|경기도|수원시 성남시 의정부시 안양시 부천시 광명시 평택시 동두천시 안산시 고양시 과천시 구리시 남양주시 오산시 시흥시 군포시 의왕시 하남시 용인시 파주시 이천시 안성시 김포시 화성시 광주시 양주시 포천시 여주시 연천군 가평군 양평군
+강원|강원특별자치도|춘천시 원주시 강릉시 동해시 태백시 속초시 삼척시 홍천군 횡성군 영월군 평창군 정선군 철원군 화천군 양구군 인제군 고성군 양양군
+충북|충청북도|청주시 충주시 제천시 보은군 옥천군 영동군 증평군 진천군 괴산군 음성군 단양군
+충남|충청남도|천안시 공주시 보령시 아산시 서산시 논산시 계룡시 당진시 금산군 부여군 서천군 청양군 홍성군 예산군 태안군
+전북|전북특별자치도|전주시 군산시 익산시 정읍시 남원시 김제시 완주군 진안군 무주군 장수군 임실군 순창군 고창군 부안군
+전남|전라남도|목포시 여수시 순천시 나주시 광양시 담양군 곡성군 구례군 고흥군 보성군 화순군 장흥군 강진군 해남군 영암군 무안군 함평군 영광군 장성군 완도군 진도군 신안군
+경북|경상북도|포항시 경주시 김천시 안동시 구미시 영주시 영천시 상주시 문경시 경산시 의성군 청송군 영양군 영덕군 청도군 고령군 성주군 칠곡군 예천군 봉화군 울진군 울릉군
+경남|경상남도|창원시 진주시 통영시 사천시 김해시 밀양시 거제시 양산시 의령군 함안군 창녕군 고성군 남해군 하동군 산청군 함양군 거창군 합천군
+제주|제주특별자치도|제주시 서귀포시
+'@
+
+$Sidos = @()
+foreach ($line in ($RegionData -split "`r?`n")) {
+  if (-not $line.Trim()) { continue }
+  $p = $line.Split('|')
+  $Sidos += [pscustomobject]@{ Short = $p[0]; Full = $p[1]; Areas = @($p[2].Split(' ') | Where-Object { $_ }) }
+}
+
+# ---------------------------------------------------------
+# 서비스 데이터
+# ---------------------------------------------------------
+$Services = @(
+  [pscustomobject]@{
+    Slug = '상가-원상복구'; Name = '상가 원상복구'; Icon = '🏪'
+    Short = '임대 계약 종료 시 계약서 기준에 맞춰 원래 상태로 복구합니다. 건물주 확인까지 책임집니다.'
+    Lead = '임대 계약이 끝나 점포를 비워야 할 때, 계약서에서 정한 상태로 되돌리는 작업입니다. 철거부터 폐기물 반출, 건물주 확인까지 바른철거가 한 번에 진행합니다.'
+    Cases = @('임대 계약 만료로 점포를 비울 때', '업종 변경으로 기존 인테리어를 걷어낼 때', '건물주가 요구한 복구 범위를 맞춰야 할 때', '폐점 일정이 촉박해 빠르게 정리해야 할 때', '프랜차이즈 매장을 폐점할 때', '사무실·학원·병원을 이전할 때')
+    Scope = @('가벽·칸막이·천장재 철거', '바닥재(타일·데코타일·에폭시) 제거', '주방 설비·덕트·간판 철거', '추가 설치한 조명·배선 철거(전원 차단 후)', '폐기물 분리·반출', '현장 청소 후 건물주 확인')
+    Factors = @('면적과 층수, 엘리베이터 유무', '천장·바닥 마감재 종류', '주방·덕트 등 설비의 양', '폐기물 양과 종류', '작업 가능 시간(야간·주말 여부)')
+    Faq = @(
+      @('원상복구 범위는 어떻게 정하나요?', '임대차 계약서와 입점 당시 상태(사진)가 기준이 됩니다. 건물주나 관리실과 복구 범위를 먼저 확인해 주시면 그 범위에 맞춰 견적을 드립니다.'),
+      @('건물주 확인까지 해주나요?', '작업이 끝나면 건물주·관리실과 함께 확인하고, 보완이 필요한 부분이 있으면 바로 처리합니다.'),
+      @('영업 중인 건물에서도 작업할 수 있나요?', '주변 매장의 영업시간을 피해 야간이나 이른 시간에 작업하도록 일정을 조율합니다.')
+    )
+  },
+  [pscustomobject]@{
+    Slug = '아파트-주택-철거'; Name = '아파트 · 주택 철거'; Icon = '🏠'
+    Short = '리모델링 전 내부 철거. 소음·분진 관리와 엘리베이터 보양으로 이웃 민원을 최소화합니다.'
+    Lead = '리모델링을 시작하기 전, 기존 마감재와 설비를 걷어내는 작업입니다. 관리사무소 절차부터 보양, 소음·분진 관리, 폐기물 반출까지 이웃 피해가 없도록 진행합니다.'
+    Cases = @('전체 리모델링(올수리) 전', '욕실·주방만 부분 교체할 때', '오래된 단독주택 내부를 정리할 때', '이사 전 짧은 기간에 공사해야 할 때', '누수·곰팡이로 마감재를 교체할 때', '세입자 교체 전 내부를 정리할 때')
+    Scope = @('욕실 타일·도기·욕조 철거', '주방 싱크대·상부장 철거', '바닥재·걸레받이 제거', '몰딩·문틀·붙박이장 철거', '엘리베이터·복도 보양', '폐기물 반출과 청소')
+    Factors = @('면적과 철거 범위(전체·부분)', '욕실 개수', '엘리베이터 사용 가능 여부와 시간', '폐기물 양', '관리사무소 작업 규정')
+    Faq = @(
+      @('관리사무소 신고도 해야 하나요?', '대부분의 아파트는 공사 전에 관리사무소 신고와 이웃 동의서가 필요합니다. 필요한 절차를 미리 안내해 드립니다.'),
+      @('작업 시간은 어떻게 되나요?', '아파트 관리 규약에서 정한 공사 가능 시간 안에서 진행합니다. 보통 평일 낮 시간입니다.'),
+      @('벽을 허물어 공간을 넓힐 수 있나요?', '건물을 지탱하는 내력벽은 철거할 수 없습니다. 비내력벽인지 먼저 확인한 뒤 작업 가능 여부를 안내해 드립니다.')
+    )
+  },
+  [pscustomobject]@{
+    Slug = '인테리어-내부철거'; Name = '인테리어 내부철거'; Icon = '🔨'
+    Short = '사무실, 식당, 카페, 학원 등 각종 매장의 인테리어 철거를 빠르고 깔끔하게 진행합니다.'
+    Lead = '사무실, 식당, 카페, 학원, 병원 등 매장의 기존 인테리어를 걷어내는 작업입니다. 다음 인테리어 공사가 바로 시작될 수 있도록 깔끔하게 정리해 드립니다.'
+    Cases = @('사무실 이전·재배치', '식당·카페 업종 변경', '학원·병원 리뉴얼', '신규 입점 전 기존 인테리어 정리', '매장 일부만 부분 리모델링', '전시장·쇼룸 교체')
+    Scope = @('경량 칸막이·가벽 철거', '텍스·석고보드 천장 철거', '바닥재 제거', '붙박이 가구·카운터 철거', '간판·사인물 철거', '폐기물 반출과 바닥 정리')
+    Factors = @('면적', '마감재 종류', '철거할 구조물의 양', '작업 시간 제약', '반출 동선(층수·엘리베이터)')
+    Faq = @(
+      @('철거 후 바로 인테리어 공사를 시작할 수 있나요?', '다음 공사 일정에 맞춰 철거를 끝내고, 바로 시공할 수 있도록 바닥과 벽면을 정리해 드립니다.'),
+      @('일부만 철거할 수도 있나요?', '네. 카운터만, 천장만처럼 필요한 부분만 철거할 수 있습니다.'),
+      @('남은 집기도 처리해 주나요?', '폐기할 집기는 철거 폐기물과 함께 처리할 수 있습니다. 품목과 양을 알려주시면 견적에 포함해 드립니다.')
+    )
+  },
+  [pscustomobject]@{
+    Slug = '건물-해체'; Name = '건물 해체 · 철거'; Icon = '🏗️'
+    Short = '단층 건물부터 다층 건물까지. 해체 계획서 작성과 인허가 절차를 함께 지원합니다.'
+    Lead = '노후 주택, 상가 건물, 공장·창고 등 건물 전체를 해체하는 작업입니다. 해체 허가·신고 서류 준비부터 안전시설 설치, 장비 해체, 폐기물 반출까지 진행합니다.'
+    Cases = @('노후 주택을 헐고 새로 지을 때', '상가 건물 재건축', '공장·창고 정리', '축사·부속 건물 철거', '화재·재해로 손상된 건물', '토지 매매 전 건물 정리')
+    Scope = @('해체 허가·신고 서류 준비 지원', '석면 조사 여부 확인', '가설 울타리·분진망 설치', '중장비 해체 작업', '폐기물 분리·반출', '멸실 신고 안내')
+    Factors = @('건물 구조(목조·조적·철근콘크리트·철골)', '연면적과 층수', '진입로와 장비 접근성', '석면 함유 여부', '폐기물 양')
+    Faq = @(
+      @('건물을 철거하려면 허가가 필요한가요?', '건축물관리법에 따라 관할 시·군·구청에 해체 허가 또는 해체 신고를 해야 합니다. 건물 규모에 따라 절차가 다르며, 필요한 서류 준비를 도와드립니다.'),
+      @('석면이 있으면 어떻게 하나요?', '일정 규모 이상 건물은 해체 전에 석면 조사가 필요합니다. 석면이 확인되면 고용노동부에 등록된 석면 해체·제거 업체가 먼저 처리한 뒤 해체를 진행합니다.'),
+      @('철거 후 따로 해야 할 일이 있나요?', '건물 해체가 끝나면 건축물대장 정리를 위해 멸실 신고를 해야 합니다. 절차를 안내해 드립니다.')
+    )
+  },
+  [pscustomobject]@{
+    Slug = '콘크리트-부분철거'; Name = '콘크리트 부분철거'; Icon = '🧱'
+    Short = '문·창문 신설, 계단·엘리베이터 설치를 위한 옹벽·슬라브 커팅 작업을 정밀하게 시공합니다.'
+    Lead = '건물 전체가 아니라 필요한 부분만 콘크리트를 절단하거나 깨는 작업입니다. 문·창문 신설, 계단·엘리베이터 개구부, 배관 관통 구멍 등을 정밀하게 시공합니다.'
+    Cases = @('벽에 문·창문을 새로 낼 때', '계단·엘리베이터 개구부를 만들 때', '배관·덕트 관통 구멍(코어)이 필요할 때', '상가 출입구를 넓힐 때', '바닥 슬라브 일부를 철거할 때', '옹벽 일부를 정리할 때')
+    Scope = @('습식 커팅(와이어쏘·월쏘)', '코어 드릴링', '브레이커 부분 파쇄', '절단면 정리', '잔재 반출', '작업 부위 보양')
+    Factors = @('콘크리트 두께와 철근 배근', '절단 길이·면적', '작업 위치(층·실내외)', '용수·전원 사용 가능 여부', '구조 검토 필요 여부')
+    Faq = @(
+      @('아무 벽이나 뚫을 수 있나요?', '내력벽, 기둥, 보처럼 건물을 지탱하는 부분은 구조 검토가 먼저 필요합니다. 현장을 확인해 가능한 범위를 안내해 드립니다.'),
+      @('먼지와 소음이 심한가요?', '물을 뿌리면서 자르는 습식 커팅으로 분진을 줄입니다. 소음이 나는 작업은 건물 규정에 맞는 시간에 진행합니다.'),
+      @('작업 시간은 얼마나 걸리나요?', '절단 길이와 두께에 따라 다르며, 문 하나 크기의 개구부는 보통 하루 안에 끝납니다.')
+    )
+  },
+  [pscustomobject]@{
+    Slug = '폐기물-처리'; Name = '폐기물 처리'; Icon = '🚛'
+    Short = '철거 후 발생하는 폐기물을 분리·수거하여 법적 기준에 맞게 적법하게 처리합니다.'
+    Lead = '철거나 인테리어 공사 뒤에 남은 폐기물을 분리해 반출하고 적법하게 처리합니다. 처리 확인서를 발급해 드려 불법 투기 걱정이 없습니다.'
+    Cases = @('철거 후 남은 폐기물', '인테리어 공사 잔재', '폐업·이전으로 남은 집기', '창고·공장 정리', '리모델링 혼합 폐기물', '소량 폐기물')
+    Scope = @('콘크리트·목재·금속·혼합 폐기물 분리', '마대·톤백 포장', '차량 반출', '처리 확인서 발급', '현장 청소', '재활용 가능 자재 분리')
+    Factors = @('폐기물 양(차량 대수)', '폐기물 종류', '반출 거리와 층수', '분리 상태', '차량 진입 가능 여부')
+    Faq = @(
+      @('처리 확인서를 받을 수 있나요?', '네. 적법하게 처리했다는 확인서를 발급해 드립니다.'),
+      @('양이 적어도 가능한가요?', '소량도 가능합니다. 사진을 보내주시면 차량 크기와 비용을 안내해 드립니다.'),
+      @('비용을 줄이는 방법이 있나요?', '폐기물이 종류별로 잘 나뉘어 있을수록 처리 비용이 줄어듭니다. 현장에서 분리 방법을 안내해 드립니다.')
+    )
+  }
+)
+
+# ---------------------------------------------------------
+# 공통 함수
+# ---------------------------------------------------------
+function Enc([string]$path) {
+  ($path.Split('/') | ForEach-Object { if ($_) { [Uri]::EscapeDataString($_) } else { '' } }) -join '/'
+}
+function ServiceUrl($s) { "/서비스/$($s.Slug)/" }
+function SidoUrl($sd) { "/지역/$($sd.Short)/" }
+function AreaUrl($sd, [string]$a) { "/지역/$($sd.Short)/$a/" }
+function AreaLabel($sd, [string]$a) { if ($sd.Short -eq '세종') { '세종시' } else { "$($sd.Short) $a" } }
+
+$Sitemap = New-Object System.Collections.Generic.List[string]
+
+function Write-Page([string]$path, [string]$html) {
+  $file = Join-Path $Root (($path.Trim('/') -replace '/', '\') + '\index.html')
+  New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
+  [IO.File]::WriteAllText($file, $html, $Utf8)
+  $Sitemap.Add($path)
+}
+
+function Faq-Html($items) {
+  ($items | ForEach-Object { @"
+          <details class="faq__item">
+            <summary>$($_[0])</summary>
+            <p>$($_[1])</p>
+          </details>
+"@ }) -join "`n"
+}
+
+$ProcessHtml = @"
+    <section class="section section--gray" id="process">
+      <div class="container">
+        <div class="section__head">
+          <p class="section__eyebrow">PROCESS</p>
+          <h2 class="section__title">진행 과정</h2>
+          <p class="section__desc">문의부터 마무리까지 투명하게 진행합니다.</p>
+        </div>
+        <ol class="process">
+          <li class="process__step"><span class="process__no">1</span><h3>상담 문의</h3><p>전화 또는 문자로 현장 위치와 평수를 알려주세요.</p></li>
+          <li class="process__step"><span class="process__no">2</span><h3>현장 방문 견적</h3><p>직접 방문해 작업 범위를 확인하고 정확한 견적을 드립니다.</p></li>
+          <li class="process__step"><span class="process__no">3</span><h3>계약 · 일정 조율</h3><p>작업 범위, 금액, 일정을 계약서로 명확히 정리합니다.</p></li>
+          <li class="process__step"><span class="process__no">4</span><h3>철거 시공</h3><p>보양 작업 후 안전 수칙에 따라 철거를 진행합니다.</p></li>
+          <li class="process__step"><span class="process__no">5</span><h3>폐기물 처리 · 청소</h3><p>폐기물 반출과 현장 정리 후 고객 확인으로 마무리합니다.</p></li>
+        </ol>
+      </div>
+    </section>
+"@
+
+function Contact-Html([string]$where) {
+  $title = if ($where) { "$where 무료 견적 상담" } else { '무료 견적 상담' }
+  @"
+    <section class="section section--accent" id="contact">
+      <div class="container contact">
+        <p class="section__eyebrow">CONTACT</p>
+        <h2 class="section__title">$title</h2>
+        <p class="contact__desc">현장 위치와 평수만 알려주셔도 빠르게 안내해 드립니다.</p>
+        <a href="tel:$Tel" class="contact__tel">$Tel</a>
+        <div class="contact__actions">
+          <a href="tel:$Tel" class="btn btn--primary">📞 전화 상담</a>
+          <a href="sms:$Tel" class="btn btn--ghost">💬 문자 문의</a>
+        </div>
+        <ul class="contact__list">
+          <li><b>영업시간</b> 연중무휴</li>
+          <li><b>서비스 지역</b> 전국</li>
+        </ul>
+      </div>
+    </section>
+"@
+}
+
+function Layout($o) {
+  $canon = $Site + (Enc $o.Path)
+  $crumbs = @(, @('홈', '/')) + $o.Crumbs
+  $crumbHtml = (($crumbs | ForEach-Object { "<a href=""$($_[1])"">$($_[0])</a>" }) -join ' <span aria-hidden="true">›</span> ')
+  $i = 0
+  $ld = ($crumbs | ForEach-Object { $i++; "{""@type"":""ListItem"",""position"":$i,""name"":""$($_[0])"",""item"":""$Site$(Enc $_[1])""}" }) -join ','
+  @"
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>$($o.Title)</title>
+  <meta name="description" content="$($o.Desc)">
+  <link rel="canonical" href="$canon">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="$($o.Title)">
+  <meta property="og:description" content="$($o.Desc)">
+  <meta property="og:url" content="$canon">
+  <meta property="og:image" content="$Site/images/og-image.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#16181d">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[$ld]}</script>
+</head>
+<body>
+
+  <header class="header" id="header">
+    <div class="container header__inner">
+      <a href="/" class="logo"><span class="logo__mark">바</span><span class="logo__text">바른철거</span></a>
+      <nav class="nav" id="nav">
+        <a href="/서비스/">서비스</a>
+        <a href="/지역/">지역별</a>
+        <a href="/#process">진행과정</a>
+        <a href="/#faq">FAQ</a>
+        <a href="#contact" class="nav__cta">무료견적</a>
+      </nav>
+      <a href="tel:$Tel" class="header__tel">📞 $Tel</a>
+      <button class="menu-btn" id="menuBtn" aria-label="메뉴 열기"><span></span><span></span><span></span></button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="현재 위치">$crumbHtml</nav>
+        <h1>$($o.H1)</h1>
+        <p class="page-hero__lead">$($o.Lead)</p>
+        <div class="hero__actions">
+          <a href="tel:$Tel" class="btn btn--primary">📞 전화 상담</a>
+          <a href="sms:$Tel" class="btn btn--ghost">💬 문자 문의</a>
+        </div>
+      </div>
+    </section>
+
+$($o.Body)
+
+$(Contact-Html $o.Where)
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="logo logo--footer"><span class="logo__mark">바</span><span class="logo__text">바른철거</span></div>
+      <p>
+        상호: 바른철거 | 대표: 남성엽<br>
+        주소: 서울 동대문구 왕산로 25 | 전화: $Tel
+      </p>
+      <p class="footer__copy">© <span id="year"></span> 바른철거. All rights reserved.</p>
+    </div>
+  </footer>
+
+  <div class="quick-bar">
+    <a href="tel:$Tel" class="quick-bar__call">📞 전화 상담</a>
+    <a href="sms:$Tel" class="quick-bar__sms">💬 문자 문의</a>
+  </div>
+
+  <script src="/js/main.js"></script>
+  <script src="/js/notify.js"></script>
+</body>
+</html>
+"@
+}
+
+function List-Html($items) { ($items | ForEach-Object { "<li>$_</li>" }) -join '' }
+
+function ServiceCards-Html([string]$prefix) {
+  $cards = $Services | ForEach-Object {
+    $label = if ($prefix) { "$prefix $($_.Name)" } else { $_.Name }
+    @"
+          <a class="service" href="$(ServiceUrl $_)">
+            <div class="service__icon">$($_.Icon)</div>
+            <h3>$label</h3>
+            <p>$($_.Short)</p>
+            <span class="service__more">자세히 보기 →</span>
+          </a>
+"@
+  }
+  "        <div class=""services"">`n$($cards -join "`n")`n        </div>"
+}
+
+function SidoChips-Html($current) {
+  $chips = $Sidos | ForEach-Object {
+    $cls = if ($current -and $_.Short -eq $current) { 'chip is-current' } else { 'chip' }
+    "<a class=""$cls"" href=""$(SidoUrl $_)"">$($_.Short)</a>"
+  }
+  "<div class=""chips"">$($chips -join '')</div>"
+}
+
+# ---------------------------------------------------------
+# 기존 생성 폴더 정리
+# ---------------------------------------------------------
+foreach ($d in '서비스', '지역') {
+  $p = Join-Path $Root $d
+  if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+}
+
+# ---------------------------------------------------------
+# 1) 서비스 목록 페이지  /서비스/
+# ---------------------------------------------------------
+$body = @"
+    <section class="section" id="services">
+      <div class="container">
+        <div class="section__head">
+          <p class="section__eyebrow">SERVICES</p>
+          <h2 class="section__title">서비스 카테고리</h2>
+          <p class="section__desc">필요한 작업을 선택하시면 작업 범위와 견적 기준을 자세히 보실 수 있습니다.</p>
+        </div>
+$(ServiceCards-Html '')
+      </div>
+    </section>
+$ProcessHtml
+"@
+Write-Page '/서비스/' (Layout @{
+  Path = '/서비스/'; Crumbs = @(, @('서비스', '/서비스/'))
+  Title = '철거 서비스 | 상가 원상복구·아파트·인테리어·건물 해체 - 바른철거'
+  Desc = '바른철거 철거 서비스 안내. 상가 원상복구, 아파트·주택 철거, 인테리어 내부철거, 건물 해체, 콘크리트 부분철거, 폐기물 처리. 전국 출장, 연중무휴 무료 견적.'
+  H1 = '철거 <em>서비스</em>'; Lead = '현장 규모와 상관없이 모든 철거 작업이 가능합니다. 필요한 서비스를 선택해 주세요.'
+  Body = $body; Where = ''
+})
+
+# ---------------------------------------------------------
+# 2) 서비스 상세 페이지  /서비스/{서비스}/
+# ---------------------------------------------------------
+foreach ($s in $Services) {
+  $others = ($Services | Where-Object { $_.Slug -ne $s.Slug } | ForEach-Object { "<a class=""chip"" href=""$(ServiceUrl $_)"">$($_.Name)</a>" }) -join ''
+  $body = @"
+    <section class="section">
+      <div class="container prose">
+        <div class="block">
+          <h2>이럴 때 맡겨주세요</h2>
+          <ul class="check-list">$(List-Html $s.Cases)</ul>
+        </div>
+        <div class="block">
+          <h2>작업 범위</h2>
+          <ul class="check-list">$(List-Html $s.Scope)</ul>
+        </div>
+        <div class="block">
+          <h2>견적에 영향을 주는 요소</h2>
+          <p>$($s.Name) 비용은 현장 조건에 따라 달라집니다. 아래 항목을 현장에서 확인한 뒤 정확한 견적을 드리며, 사진을 먼저 보내주시면 대략적인 금액을 안내해 드릴 수 있습니다.</p>
+          <ul class="check-list">$(List-Html $s.Factors)</ul>
+        </div>
+      </div>
+    </section>
+$ProcessHtml
+    <section class="section" id="faq">
+      <div class="container container--narrow">
+        <div class="section__head">
+          <p class="section__eyebrow">FAQ</p>
+          <h2 class="section__title">$($s.Name) 자주 묻는 질문</h2>
+        </div>
+        <div class="faq">
+$(Faq-Html $s.Faq)
+        </div>
+      </div>
+    </section>
+    <section class="section section--gray">
+      <div class="container prose">
+        <div class="block">
+          <h2>지역별 $($s.Name)</h2>
+          <p>바른철거는 전국으로 출장합니다. 지역을 선택하시면 지역별 안내를 보실 수 있습니다.</p>
+          $(SidoChips-Html $null)
+        </div>
+        <div class="block">
+          <h2>다른 서비스</h2>
+          <div class="chips">$others</div>
+        </div>
+      </div>
+    </section>
+"@
+  Write-Page (ServiceUrl $s) (Layout @{
+    Path = (ServiceUrl $s); Crumbs = @(@('서비스', '/서비스/'), @($s.Name, (ServiceUrl $s)))
+    Title = "$($s.Name) | 전국 출장 무료 견적 - 바른철거"
+    Desc = "바른철거 $($s.Name). $($s.Short) 전국 출장, 연중무휴 무료 현장 견적 $Tel."
+    H1 = "$($s.Icon) $($s.Name)"; Lead = $s.Lead
+    Body = $body; Where = ''
+  })
+}
+
+# ---------------------------------------------------------
+# 3) 지역 전체 페이지  /지역/
+# ---------------------------------------------------------
+$cards = $Sidos | ForEach-Object {
+  $sd = $_
+  $chips = ($sd.Areas | ForEach-Object { "<a class=""chip"" href=""$(AreaUrl $sd $_)"">$_</a>" }) -join ''
+  @"
+          <div class="sido-card">
+            <h2><a href="$(SidoUrl $sd)">$($sd.Full)</a><span class="sido-card__count">$($sd.Areas.Count)곳</span></h2>
+            <div class="chips">$chips</div>
+          </div>
+"@
+}
+$total = ($Sidos | ForEach-Object { $_.Areas.Count } | Measure-Object -Sum).Sum
+$body = @"
+    <section class="section section--gray">
+      <div class="container">
+        <div class="section__head">
+          <p class="section__eyebrow">SERVICE AREA</p>
+          <h2 class="section__title">지역을 선택하세요</h2>
+          <p class="section__desc">전국 17개 시·도, $($total)개 시·군·구 어디든 출장합니다.</p>
+        </div>
+        <div class="sido-grid">
+$($cards -join "`n")
+        </div>
+      </div>
+    </section>
+"@
+Write-Page '/지역/' (Layout @{
+  Path = '/지역/'; Crumbs = @(, @('지역별', '/지역/'))
+  Title = '지역별 철거 | 전국 시·군·구 출장 - 바른철거'
+  Desc = "바른철거 지역별 철거 안내. 서울·경기·인천부터 제주까지 전국 $($total)개 시·군·구 출장. 상가 원상복구, 인테리어 철거, 건물 해체. 연중무휴 무료 견적 $Tel."
+  H1 = '전국 <em>지역별</em> 철거'; Lead = '바른철거는 서울 동대문구에 사무실을 두고 전국으로 출장합니다. 현장이 있는 지역을 선택해 주세요.'
+  Body = $body; Where = ''
+})
+
+# ---------------------------------------------------------
+# 4) 시·도 페이지  /지역/{시도}/
+# ---------------------------------------------------------
+foreach ($sd in $Sidos) {
+  $chips = ($sd.Areas | ForEach-Object { "<a class=""chip"" href=""$(AreaUrl $sd $_)"">$(if ($sd.Short -eq '세종') { '세종시 전 지역' } else { $_ })</a>" }) -join ''
+  $body = @"
+    <section class="section">
+      <div class="container prose">
+        <div class="block">
+          <h2>$($sd.Full) 시·군·구 선택</h2>
+          <p>$($sd.Full) $($sd.Areas.Count)개 지역 모두 출장합니다. 지역을 선택하시면 지역별 안내를 보실 수 있습니다.</p>
+          <div class="chips">$chips</div>
+        </div>
+      </div>
+    </section>
+    <section class="section section--gray" id="services">
+      <div class="container">
+        <div class="section__head">
+          <p class="section__eyebrow">SERVICES</p>
+          <h2 class="section__title">$($sd.Short) 철거 서비스</h2>
+        </div>
+$(ServiceCards-Html $sd.Short)
+      </div>
+    </section>
+    <section class="section">
+      <div class="container prose">
+        <div class="block">
+          <h2>다른 시·도</h2>
+          $(SidoChips-Html $sd.Short)
+        </div>
+      </div>
+    </section>
+"@
+  Write-Page (SidoUrl $sd) (Layout @{
+    Path = (SidoUrl $sd); Crumbs = @(@('지역별', '/지역/'), @($sd.Short, (SidoUrl $sd)))
+    Title = "$($sd.Short) 철거 | $($sd.Full) 상가 원상복구·인테리어·건물 해체 - 바른철거"
+    Desc = "$($sd.Full) 철거 전문 바른철거. $($sd.Areas.Count)개 시·군·구 출장. 상가 원상복구, 아파트·주택 철거, 인테리어 내부철거, 건물 해체, 폐기물 처리. 연중무휴 무료 견적 $Tel."
+    H1 = "$($sd.Full) <em>철거</em>"; Lead = "$($sd.Full) 전 지역 철거 현장으로 출장합니다. 현장 방문 견적부터 철거, 폐기물 반출까지 한 번에 진행합니다."
+    Body = $body; Where = $sd.Short
+  })
+}
+
+# ---------------------------------------------------------
+# 5) 시·군·구 페이지  /지역/{시도}/{시군구}/
+# ---------------------------------------------------------
+$Jobs = @{
+  '구' = @('상가 원상복구', '사무실·매장 인테리어 철거', '아파트 리모델링 철거', '콘크리트 부분철거')
+  '시' = @('아파트·주택 철거', '상가 원상복구', '공장·창고 철거', '노후 건물 해체')
+  '군' = @('단독주택·농가 철거', '창고·축사 철거', '노후 건물 해체', '폐기물 처리')
+}
+$TypeNote = @{
+  '구' = '상가와 아파트 현장은 건물 관리 규정, 엘리베이터 사용 시간, 주변 영업장과 이웃을 함께 고려해야 합니다. 바른철거는 작업 전 관리실과 일정을 조율하고, 보양 작업과 분진·소음 관리로 민원을 줄입니다.'
+  '시' = '아파트와 상가뿐 아니라 공장·창고, 노후 주택까지 현장 유형이 다양합니다. 바른철거는 현장 구조와 장비 진입 여부를 먼저 확인해 현장에 맞는 방식으로 철거합니다.'
+  '군' = '단독주택, 창고, 축사 같은 현장은 장비 진입로와 작업 공간을 먼저 확인해야 합니다. 바른철거는 진입로와 작업 여건을 미리 살피고, 해체 신고와 폐기물 반출까지 함께 안내합니다.'
+}
+
+$n = 0
+foreach ($sd in $Sidos) {
+  foreach ($a in $sd.Areas) {
+    $n++
+    $type = $a.Substring($a.Length - 1)
+    if (-not $Jobs.ContainsKey($type)) { $type = '시' }
+    $label = AreaLabel $sd $a
+    $full = if ($sd.Short -eq '세종') { $sd.Full } else { "$($sd.Full) $a" }
+    $office = if ($sd.Short -eq '세종') { '세종시청' } elseif ($type -eq '시') { "$($a)청 또는 관할 구청" } else { "$($a)청" }
+    $j = $Jobs[$type]
+
+    $lead = switch ($n % 3) {
+      0 { "$($full)에서 철거가 필요하신가요? 바른철거는 $($j[0]), $($j[1])부터 $($j[2])까지 현장 방문 견적, 철거, 폐기물 반출을 한 번에 진행합니다." }
+      1 { "$full 현장의 $($j[0]), $($j[1]), $($j[3]) 작업을 맡겨주세요. 직영 시공으로 견적 그대로 진행하고, 폐기물 처리 확인서까지 발급해 드립니다." }
+      2 { "바른철거는 $full 현장까지 직접 찾아갑니다. $($j[0])부터 $($j[2])까지, 현장 조건을 직접 확인한 뒤 정확한 견적을 드립니다." }
+    }
+    $faq = @(
+      @("$($label)도 출장 가능한가요?", "네. 바른철거는 서울 동대문구에 사무실을 두고 전국으로 출장합니다. $full 현장도 위치와 작업 범위를 알려주시면 방문 일정을 잡아 드립니다."),
+      @("$label 철거 비용은 어떻게 정해지나요?", '철거 비용은 지역보다 현장 조건에 따라 달라집니다. 면적, 마감재 종류, 층수와 엘리베이터 유무, 폐기물 양, 작업 가능 시간을 현장에서 확인한 뒤 정확한 견적을 드립니다. 사진을 먼저 보내주시면 대략적인 금액을 안내해 드릴 수 있습니다.'),
+      @("$($label)에서 건물 전체를 철거하려면 신고가 필요한가요?", "건물 전체를 해체할 때는 건축물관리법에 따라 관할 행정기관($office)에 해체 허가 또는 해체 신고를 해야 합니다. 건물 규모에 따라 절차가 다르며, 바른철거가 서류 준비를 도와드립니다. 내부 인테리어 철거는 보통 해당되지 않지만 건물 관리 규정은 미리 확인해야 합니다."),
+      @('주말이나 야간에도 작업하나요?', '바른철거는 연중무휴로 상담합니다. 아파트는 관리 규약에서 정한 시간에, 상가는 영업시간을 피해 야간에 작업하는 등 현장 규정에 맞춰 일정을 조율합니다.')
+    )
+
+    $siblings = ($sd.Areas | Where-Object { $_ -ne $a } | ForEach-Object { "<a class=""chip"" href=""$(AreaUrl $sd $_)"">$_</a>" }) -join ''
+    $siblingBlock = if ($siblings) { @"
+        <div class="block">
+          <h2>$($sd.Full) 다른 지역</h2>
+          <div class="chips">$siblings</div>
+        </div>
+"@ } else { '' }
+
+    $body = @"
+    <section class="section">
+      <div class="container prose">
+        <div class="block">
+          <h2>$label 철거, 이렇게 진행합니다</h2>
+          <p>$($TypeNote[$type])</p>
+          <p>현장 방문 견적은 무료이며, 견적을 드린 뒤에는 작업 중 임의로 금액을 올리지 않습니다. 철거 후 발생한 폐기물은 종류별로 분리해 적법하게 처리하고 처리 확인서를 발급해 드립니다.</p>
+        </div>
+        <div class="block">
+          <h2>$($label)에서 맡기실 수 있는 작업</h2>
+          <ul class="check-list">$(List-Html $j)</ul>
+        </div>
+      </div>
+    </section>
+    <section class="section section--gray" id="services">
+      <div class="container">
+        <div class="section__head">
+          <p class="section__eyebrow">SERVICES</p>
+          <h2 class="section__title">$label 철거 서비스</h2>
+        </div>
+$(ServiceCards-Html $label)
+      </div>
+    </section>
+$($ProcessHtml -replace 'section section--gray', 'section')
+    <section class="section section--gray" id="faq">
+      <div class="container container--narrow">
+        <div class="section__head">
+          <p class="section__eyebrow">FAQ</p>
+          <h2 class="section__title">$label 철거 자주 묻는 질문</h2>
+        </div>
+        <div class="faq">
+$(Faq-Html $faq)
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="container prose">
+$siblingBlock
+        <div class="block">
+          <h2>다른 시·도</h2>
+          $(SidoChips-Html $sd.Short)
+        </div>
+      </div>
+    </section>
+"@
+    $crumbs = if ($sd.Short -eq '세종') { @(@('지역별', '/지역/'), @('세종', (SidoUrl $sd)), @('세종시', (AreaUrl $sd $a))) } else { @(@('지역별', '/지역/'), @($sd.Short, (SidoUrl $sd)), @($a, (AreaUrl $sd $a))) }
+
+    Write-Page (AreaUrl $sd $a) (Layout @{
+      Path = (AreaUrl $sd $a); Crumbs = $crumbs
+      Title = "$label 철거 | 상가 원상복구·인테리어·건물 해체 - 바른철거"
+      Desc = "$full 철거 전문 바른철거. $($j[0]), $($j[1]), $($j[2]), $($j[3]). 연중무휴 무료 현장 견적 $Tel."
+      H1 = "$label <em>철거</em>"; Lead = $lead
+      Body = $body; Where = $label
+    })
+  }
+}
+
+# ---------------------------------------------------------
+# 6) sitemap.xml
+# ---------------------------------------------------------
+$urls = @('/') + $Sitemap
+$xml = New-Object System.Text.StringBuilder
+[void]$xml.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
+[void]$xml.AppendLine('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
+foreach ($u in $urls) {
+  $pri = if ($u -eq '/') { '1.0' } elseif ($u -match '^/서비스/') { '0.8' } elseif (($u.Trim('/').Split('/')).Count -le 2) { '0.7' } else { '0.6' }
+  [void]$xml.AppendLine("  <url><loc>$Site$(Enc $u)</loc><lastmod>$Today</lastmod><priority>$pri</priority></url>")
+}
+[void]$xml.AppendLine('</urlset>')
+[IO.File]::WriteAllText((Join-Path $Root 'sitemap.xml'), $xml.ToString(), $Utf8)
+
+Write-Host "완료: 페이지 $($Sitemap.Count)개 생성 (서비스 $($Services.Count + 1), 지역 $($Sitemap.Count - $Services.Count - 1)), sitemap URL $($urls.Count)개"
