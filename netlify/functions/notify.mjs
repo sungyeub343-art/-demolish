@@ -31,25 +31,25 @@ function formatDuration(sec) {
 }
 
 export default async (req, context) => {
-  if (req.method !== 'POST') return new Response('', { status: 405 });
+  if (req.method !== 'POST') return new Response(null, { status: 405 });
 
   const origin = req.headers.get('origin') || req.headers.get('referer') || '';
   let host = '';
   try { host = new URL(origin).hostname; } catch {}
-  if (!ALLOWED_HOSTS.includes(host)) return new Response('', { status: 403 });
+  if (!ALLOWED_HOSTS.includes(host)) return new Response(null, { status: 403 });
 
   const ua = req.headers.get('user-agent') || '';
-  if (BOT_UA.test(ua)) return new Response('', { status: 204 });
+  if (BOT_UA.test(ua)) return new Response(null, { status: 204 });
 
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) return new Response('', { status: 204 });
+  if (!token || !chatId) return new Response(null, { status: 204 });
 
   let d = {};
-  try { d = JSON.parse(await req.text()); } catch { return new Response('', { status: 400 }); }
+  try { d = JSON.parse(await req.text()); } catch { return new Response(null, { status: 400 }); }
 
   const ev = EVENTS[d.event];
-  if (!ev) return new Response('', { status: 400 });
+  if (!ev) return new Response(null, { status: 400 });
 
   const geo = context.geo || {};
   const place = [geo.subdivision?.name, geo.city].filter(Boolean).join(' ') || geo.country?.name || '위치 모름';
@@ -69,7 +69,7 @@ export default async (req, context) => {
     body: JSON.stringify({ chat_id: chatId, text: lines.join('\n'), parse_mode: 'HTML', disable_web_page_preview: true }),
   }).catch(() => {});
 
-  return new Response('', { status: 204 });
+  return new Response(null, { status: 204 });
 };
 
 export const config = { path: '/api/notify' };
