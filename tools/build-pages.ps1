@@ -7,9 +7,14 @@
 # - 서비스/ 폴더와 지역/ 폴더를 지우고 새로 만듭니다.
 # - sitemap.xml 도 새로 만듭니다.
 # - 문구를 바꾸려면 이 파일의 내용을 고친 뒤 다시 실행하세요.
+# - 시공사례는 tools\cases.ps1 에 적은 내용으로 만들어집니다.
 # =========================================================
+# -CasesFile, -Out : 미리보기용 (다른 사례 파일로 다른 폴더에 만들어 봄)
+param([string]$CasesFile = '', [string]$Out = '')
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
+if (-not $Out) { $Out = $Root }
+if (-not $CasesFile) { $CasesFile = Join-Path $PSScriptRoot 'cases.ps1' }
 $Site = 'https://demolish.co.kr'
 $Tel = '010-3946-3614'
 $Today = (Get-Date).ToString('yyyy-MM-dd')
@@ -143,11 +148,11 @@ function AreaLabel($sd, [string]$a) { if ($sd.Short -eq '세종') { '세종시' 
 
 $Sitemap = New-Object System.Collections.Generic.List[string]
 
-function Write-Page([string]$path, [string]$html) {
-  $file = Join-Path $Root (($path.Trim('/') -replace '/', '\') + '\index.html')
+function Write-Page([string]$path, [string]$html, [bool]$noMap = $false) {
+  $file = Join-Path $Out (($path.Trim('/') -replace '/', '\') + '\index.html')
   New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
   [IO.File]::WriteAllText($file, $html, $Utf8)
-  $Sitemap.Add($path)
+  if (-not $noMap) { $Sitemap.Add($path) }
 }
 
 function Faq-Html($items) {
@@ -214,12 +219,13 @@ function Layout($o) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>$($o.Title)</title>
   <meta name="description" content="$($o.Desc)">
+$(if ($o.NoIndex) { '  <meta name="robots" content="noindex, follow">' })
   <link rel="canonical" href="$canon">
   <meta property="og:type" content="website">
   <meta property="og:title" content="$($o.Title)">
   <meta property="og:description" content="$($o.Desc)">
   <meta property="og:url" content="$canon">
-  <meta property="og:image" content="$Site/images/og-image.png">
+  <meta property="og:image" content="$(if ($o.Image) { $Site + (Enc $o.Image) } else { "$Site/images/og-image.png" })">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -227,6 +233,7 @@ function Layout($o) {
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
   <link rel="stylesheet" href="/css/style.css">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[$ld]}</script>
+$($o.ExtraHead)
 </head>
 <body>
 
@@ -236,6 +243,7 @@ function Layout($o) {
       <nav class="nav" id="nav">
         <a href="/서비스/">서비스</a>
         <a href="/지역/">지역별</a>
+        <a href="/시공사례/">시공사례</a>
         <a href="/#process">진행과정</a>
         <a href="/#faq">FAQ</a>
         <a href="#contact" class="nav__cta">무료견적</a>
@@ -313,10 +321,90 @@ function SidoChips-Html($current) {
 }
 
 # ---------------------------------------------------------
+# 시공사례 데이터 읽기 (tools\cases.ps1)
+# ---------------------------------------------------------
+$ServiceBySlug = @{}
+foreach ($s in $Services) { $ServiceBySlug[$s.Slug] = $s }
+$CaseSlugs = @{}
+$Cases = @(@(& $CasesFile | Where-Object { $_ }) | ForEach-Object {
+  $c = $_
+  if (-not $ServiceBySlug.ContainsKey($c.Service)) { throw "시공사례 '$($c.Title)': Service 값 '$($c.Service)'이(가) 서비스 목록에 없습니다." }
+  $csd = $Sidos | Where-Object { $_.Short -eq $c.Sido } | Select-Object -First 1
+  if (-not $csd) { throw "시공사례 '$($c.Title)': Sido 값 '$($c.Sido)'을(를) 찾을 수 없습니다." }
+  if ($csd.Areas -notcontains $c.Area) { throw "시공사례 '$($c.Title)': '$($c.Sido)'에 Area '$($c.Area)'이(가) 없습니다." }
+  $slug = "$($c.Date)-$($c.Sido)-$($c.Area)-$($c.Service)"
+  if ($CaseSlugs.ContainsKey($slug)) { $k = 2; while ($CaseSlugs.ContainsKey("$slug-$k")) { $k++ }; $slug = "$slug-$k" }
+  $CaseSlugs[$slug] = 1
+  $svc = $ServiceBySlug[$c.Service]
+  [pscustomobject]@{
+    Date = $c.Date; Sido = $c.Sido; Area = $c.Area; SidoObj = $csd
+    Svc = $svc; SvcName = ($svc.Name -replace ' · ', '·')
+    Place = $c.Place; Size = $c.Size; Days = $c.Days
+    Title = $c.Title; Summary = $c.Summary; Body = @($c.Body | Where-Object { $_ })
+    Photos = @($c.Photos | Where-Object { $_ } | ForEach-Object { "/images/cases/$_" })
+    Comment = $c.Comment
+    Url = "/시공사례/$slug/"; Label = (AreaLabel $csd $c.Area)
+  }
+} | Sort-Object Date -Descending)
+
+function CaseCard-Html($c) {
+  $img = if ($c.Photos.Count) { "<img class=""case-card__img"" src=""$($c.Photos[0])"" alt=""$($c.Title)"" loading=""lazy"">" } else { '<div class="case-card__img case-card__img--empty">바른철거</div>' }
+  @"
+          <a class="case-card" href="$($c.Url)">
+            $img
+            <div class="case-card__body">
+              <p class="case-card__meta"><span class="work__tag">$($c.SvcName)</span>$($c.Date -replace '-', '.') · $($c.Label)</p>
+              <h3>$($c.Title)</h3>
+              <p>$($c.Summary)</p>
+            </div>
+          </a>
+"@
+}
+
+function CaseGrid-Html($list) {
+  "        <div class=""cases"">`n$((@($list) | ForEach-Object { CaseCard-Html $_ }) -join "`n")`n        </div>"
+}
+
+function CaseTabs-Html([string]$current) {
+  $all = if (-not $current) { 'chip is-current' } else { 'chip' }
+  $tabs = @("<a class=""$all"" href=""/시공사례/"">전체 <small>$($Cases.Count)</small></a>")
+  foreach ($s in $Services) {
+    $cnt = @($Cases | Where-Object { $_.Svc.Slug -eq $s.Slug }).Count
+    $cls = if ($current -eq $s.Slug) { 'chip is-current' } else { 'chip' }
+    $tabs += "<a class=""$cls"" href=""/시공사례/$($s.Slug)/"">$($s.Name -replace ' · ', '·') <small>$cnt</small></a>"
+  }
+  "<div class=""chips chips--tabs"">$($tabs -join '')</div>"
+}
+
+$CaseEmptyHtml = @"
+        <div class="empty-state">
+          <p class="empty-state__title">시공사례를 준비하고 있습니다</p>
+          <p>실제 현장 사진과 작업 내용을 정리해 곧 올려 드리겠습니다.<br>지금 바로 상담이 필요하시면 전화나 문자로 문의해 주세요.</p>
+          <a href="tel:$Tel" class="btn btn--primary">📞 $Tel</a>
+        </div>
+"@
+
+# 지역·서비스 페이지 안에 넣는 "이 지역 시공사례" 블록
+function AreaCases-Html($list, [string]$heading) {
+  if (-not @($list).Count) { return '' }
+  @"
+    <section class="section section--gray">
+      <div class="container">
+        <div class="section__head">
+          <p class="section__eyebrow">CASES</p>
+          <h2 class="section__title">$heading</h2>
+        </div>
+$(CaseGrid-Html (@($list) | Select-Object -First 6))
+      </div>
+    </section>
+"@
+}
+
+# ---------------------------------------------------------
 # 기존 생성 폴더 정리
 # ---------------------------------------------------------
-foreach ($d in '서비스', '지역') {
-  $p = Join-Path $Root $d
+foreach ($d in '서비스', '지역', '시공사례') {
+  $p = Join-Path $Out $d
   if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
 }
 
@@ -583,6 +671,7 @@ foreach ($sd in $Sidos) {
 $(ServiceCards-Html $label (AreaUrl $sd $a))
       </div>
     </section>
+$(AreaCases-Html @($Cases | Where-Object { $_.Sido -eq $sd.Short -and $_.Area -eq $a }) "$label 시공사례")
 $($ProcessHtml -replace 'section section--gray', 'section')
     <section class="section section--gray" id="faq">
       <div class="container container--narrow">
@@ -663,6 +752,7 @@ $siblingBlock
         </div>
       </div>
     </section>
+$(AreaCases-Html @($Cases | Where-Object { $_.Sido -eq $sd.Short -and $_.Area -eq $a -and $_.Svc.Slug -eq $svc.Slug }) "$label $sname 시공사례")
 $ProcessHtml
     <section class="section" id="faq">
       <div class="container container--narrow">
@@ -703,7 +793,140 @@ $sibSvcBlock
 }
 
 # ---------------------------------------------------------
-# 6) sitemap.xml
+# 6) 시공사례  /시공사례/, /시공사례/{서비스}/, /시공사례/{글}/
+# ---------------------------------------------------------
+$PerPage = 12
+
+function Write-CaseList([string]$base, $crumbs, [string]$name, $list, [string]$current, [string]$desc) {
+  $list = @($list)
+  $pages = [Math]::Max(1, [Math]::Ceiling($list.Count / $PerPage))
+  for ($p = 1; $p -le $pages; $p++) {
+    $path = if ($p -eq 1) { $base } else { "$base$p/" }
+    $slice = @($list | Select-Object -Skip (($p - 1) * $PerPage) -First $PerPage)
+    $grid = if ($slice.Count) { CaseGrid-Html $slice } else { $CaseEmptyHtml }
+    $pager = ''
+    if ($pages -gt 1) {
+      $links = for ($q = 1; $q -le $pages; $q++) {
+        $href = if ($q -eq 1) { $base } else { "$base$q/" }
+        if ($q -eq $p) { "<span class=""is-current"">$q</span>" } else { "<a href=""$href"">$q</a>" }
+      }
+      $pager = "        <nav class=""pager"" aria-label=""페이지"">$($links -join '')</nav>"
+    }
+    $body = @"
+    <section class="section">
+      <div class="container">
+        $(CaseTabs-Html $current)
+$grid
+$pager
+      </div>
+    </section>
+"@
+    $suffix = if ($p -gt 1) { " ($p 페이지)" } else { '' }
+    $pc = $crumbs
+    if ($p -gt 1) { $pc = $crumbs + , @("$p 페이지", $path) }
+    Write-Page $path (Layout @{
+      Path = $path; Crumbs = $pc
+      Title = "$name$suffix | 철거 현장 후기 - 바른철거"
+      Desc = $desc
+      H1 = $(if ($current) { "$name <em>시공사례</em>" } else { '<em>시공사례</em>' })
+      Lead = '바른철거가 직접 작업한 현장의 사진과 작업 내용입니다.'
+      Body = $body; Where = ''; NoIndex = ($list.Count -eq 0)
+    }) ($list.Count -eq 0)
+  }
+}
+
+$caseRoot = @(, @('시공사례', '/시공사례/'))
+Write-CaseList '/시공사례/' $caseRoot '시공사례' $Cases '' '바른철거 철거 시공사례. 상가 원상복구, 아파트 철거, 인테리어 철거, 건물 해체 등 실제 작업 현장의 사진과 작업 내용을 확인하세요.'
+foreach ($s in $Services) {
+  $sn = $s.Name -replace ' · ', '·'
+  Write-CaseList "/시공사례/$($s.Slug)/" ($caseRoot + , @($sn, "/시공사례/$($s.Slug)/")) "$sn" @($Cases | Where-Object { $_.Svc.Slug -eq $s.Slug }) $s.Slug "바른철거 $sn 시공사례. 실제 작업 현장의 사진과 작업 내용을 확인하세요."
+}
+
+foreach ($c in $Cases) {
+  $sd = $c.SidoObj
+  $areaUrl = AreaUrl $sd $c.Area
+  $full = if ($sd.Short -eq '세종') { $sd.Full } else { "$($sd.Full) $($c.Area)" }
+  $info = @(
+    "<div><dt>지역</dt><dd><a href=""$areaUrl"">$full</a></dd></div>",
+    "<div><dt>작업</dt><dd><a href=""$areaUrl$($c.Svc.Slug)/"">$($c.SvcName)</a></dd></div>"
+  )
+  if ($c.Place) { $info += "<div><dt>현장</dt><dd>$($c.Place)</dd></div>" }
+  if ($c.Size) { $info += "<div><dt>규모</dt><dd>$($c.Size)</dd></div>" }
+  if ($c.Days) { $info += "<div><dt>작업 기간</dt><dd>$($c.Days)</dd></div>" }
+  $info += "<div><dt>작업일</dt><dd>$($c.Date -replace '-', '.')</dd></div>"
+
+  $hero = if ($c.Photos.Count) { "<img class=""case-post__hero"" src=""$($c.Photos[0])"" alt=""$($c.Title) 사진 1"">" } else { '' }
+  $i = 1
+  $gallery = if ($c.Photos.Count -gt 1) {
+    $imgs = ($c.Photos | Select-Object -Skip 1 | ForEach-Object { $i++; "<img src=""$_"" alt=""$($c.Title) 사진 $i"" loading=""lazy"">" }) -join ''
+    "<h2>현장 사진</h2><div class=""gallery"">$imgs</div>"
+  } else { '' }
+  $paras = ($c.Body | ForEach-Object { "<p>$_</p>" }) -join "`n          "
+  $quote = if ($c.Comment) { "<blockquote class=""case-quote""><p>$($c.Comment)</p><cite>$($c.Label) 고객님</cite></blockquote>" } else { '' }
+
+  $related = @($Cases | Where-Object { $_.Url -ne $c.Url -and $_.Svc.Slug -eq $c.Svc.Slug } | Select-Object -First 3)
+  if ($related.Count -lt 3) { $related += @($Cases | Where-Object { $_.Url -ne $c.Url -and $_.Svc.Slug -ne $c.Svc.Slug } | Select-Object -First (3 - $related.Count)) }
+  $relatedHtml = if ($related.Count) { @"
+    <section class="section section--gray">
+      <div class="container">
+        <div class="section__head">
+          <p class="section__eyebrow">MORE CASES</p>
+          <h2 class="section__title">다른 시공사례</h2>
+        </div>
+$(CaseGrid-Html $related)
+      </div>
+    </section>
+"@ } else { '' }
+
+  $body = @"
+    <section class="section">
+      <div class="container case-post">
+        $hero
+        <dl class="case-info">$($info -join '')</dl>
+        <div class="prose">
+          $paras
+          $gallery
+          $quote
+        </div>
+        <div class="case-post__links">
+          <a href="/시공사례/" class="btn btn--outline">← 시공사례 목록</a>
+          <a href="$areaUrl$($c.Svc.Slug)/" class="btn btn--outline">$($c.Label) $($c.SvcName) 안내 →</a>
+        </div>
+      </div>
+    </section>
+$relatedHtml
+"@
+  $jt = $c.Title -replace '\\', '' -replace '"', '\"'
+  $imgLd = if ($c.Photos.Count) { ",""image"":""$Site$(Enc $c.Photos[0])""" } else { '' }
+  $ld = "  <script type=""application/ld+json"">{""@context"":""https://schema.org"",""@type"":""Article"",""headline"":""$jt"",""datePublished"":""$($c.Date)""$imgLd,""author"":{""@type"":""Organization"",""name"":""바른철거""},""publisher"":{""@type"":""Organization"",""name"":""바른철거"",""logo"":{""@type"":""ImageObject"",""url"":""$Site/images/logo.png""}},""mainEntityOfPage"":""$Site$(Enc $c.Url)""}</script>"
+
+  Write-Page $c.Url (Layout @{
+    Path = $c.Url
+    Crumbs = @(@('시공사례', '/시공사례/'), @($c.SvcName, "/시공사례/$($c.Svc.Slug)/"), @($c.Title, $c.Url))
+    Title = "$($c.Title) | 바른철거 시공사례"
+    Desc = "$($c.Summary)"
+    H1 = $c.Title; Lead = "<span class=""work__tag"">$($c.SvcName)</span>$($c.Date -replace '-', '.') · $($c.Label)$(if ($c.Summary) { '<br>' + $c.Summary })"
+    Body = $body; Where = $c.Label; ExtraHead = $ld
+    Image = $(if ($c.Photos.Count) { $c.Photos[0] } else { '' })
+  })
+}
+
+# 메인 페이지 시공사례 영역 (index.html 의 CASES:START ~ CASES:END 사이를 바꿈)
+$homeCases = if ($Cases.Count) { CaseGrid-Html ($Cases | Select-Object -First 6) } else { $CaseEmptyHtml }
+$homeBlock = @"
+<!-- CASES:START (tools\build-pages.ps1 이 자동으로 채웁니다. 직접 고치지 마세요) -->
+        $(CaseTabs-Html '')
+$homeCases
+        <div class="center-btn"><a href="/시공사례/" class="btn btn--dark">시공사례 전체 보기 →</a></div>
+        <!-- CASES:END -->
+"@
+$indexText = [IO.File]::ReadAllText((Join-Path $Root 'index.html'), $Utf8)
+$newIndex = [regex]::Replace($indexText, '(?s)<!-- CASES:START.*?<!-- CASES:END -->', { param($m) $homeBlock.Trim() })
+if ($newIndex -eq $indexText -and $indexText -notmatch 'CASES:START') { Write-Warning 'index.html 에 CASES:START / CASES:END 표시가 없어 메인 시공사례를 바꾸지 못했습니다.' }
+[IO.File]::WriteAllText((Join-Path $Out 'index.html'), $newIndex, $Utf8)
+
+# ---------------------------------------------------------
+# 7) sitemap.xml
 # ---------------------------------------------------------
 $urls = @('/') + $Sitemap
 $xml = New-Object System.Text.StringBuilder
@@ -714,6 +937,6 @@ foreach ($u in $urls) {
   [void]$xml.AppendLine("  <url><loc>$Site$(Enc $u)</loc><lastmod>$Today</lastmod><priority>$pri</priority></url>")
 }
 [void]$xml.AppendLine('</urlset>')
-[IO.File]::WriteAllText((Join-Path $Root 'sitemap.xml'), $xml.ToString(), $Utf8)
+[IO.File]::WriteAllText((Join-Path $Out 'sitemap.xml'), $xml.ToString(), $Utf8)
 
 Write-Host "완료: 페이지 $($Sitemap.Count)개 생성 (서비스 $($Services.Count + 1), 지역 $($Sitemap.Count - $Services.Count - 1 - $ComboCount), 지역×서비스 $ComboCount), sitemap URL $($urls.Count)개"
