@@ -326,26 +326,34 @@ function SidoChips-Html($current) {
 $ServiceBySlug = @{}
 foreach ($s in $Services) { $ServiceBySlug[$s.Slug] = $s }
 $CaseSlugs = @{}
+$caseIndex = 0
+# Sido·Area·Date 는 비워둘 수 있습니다 (모르면 '' — 지어서 넣지 않습니다).
 $Cases = @(@(& $CasesFile | Where-Object { $_ }) | ForEach-Object {
   $c = $_
+  $caseIndex++
   if (-not $ServiceBySlug.ContainsKey($c.Service)) { throw "시공사례 '$($c.Title)': Service 값 '$($c.Service)'이(가) 서비스 목록에 없습니다." }
-  $csd = $Sidos | Where-Object { $_.Short -eq $c.Sido } | Select-Object -First 1
-  if (-not $csd) { throw "시공사례 '$($c.Title)': Sido 값 '$($c.Sido)'을(를) 찾을 수 없습니다." }
-  if ($csd.Areas -notcontains $c.Area) { throw "시공사례 '$($c.Title)': '$($c.Sido)'에 Area '$($c.Area)'이(가) 없습니다." }
-  $slug = "$($c.Date)-$($c.Sido)-$($c.Area)-$($c.Service)"
+  $csd = $null
+  if ($c.Sido) {
+    $csd = $Sidos | Where-Object { $_.Short -eq $c.Sido } | Select-Object -First 1
+    if (-not $csd) { throw "시공사례 '$($c.Title)': Sido 값 '$($c.Sido)'을(를) 찾을 수 없습니다." }
+    if ($csd.Areas -notcontains $c.Area) { throw "시공사례 '$($c.Title)': '$($c.Sido)'에 Area '$($c.Area)'이(가) 없습니다." }
+  }
+  $slug = if ($c.Slug) { $c.Slug } else { (@($c.Date, $c.Sido, $c.Area, $c.Service) | Where-Object { $_ }) -join '-' }
   if ($CaseSlugs.ContainsKey($slug)) { $k = 2; while ($CaseSlugs.ContainsKey("$slug-$k")) { $k++ }; $slug = "$slug-$k" }
   $CaseSlugs[$slug] = 1
   $svc = $ServiceBySlug[$c.Service]
   [pscustomobject]@{
-    Date = $c.Date; Sido = $c.Sido; Area = $c.Area; SidoObj = $csd
+    Index = $caseIndex
+    Date = "$($c.Date)"; Sido = "$($c.Sido)"; Area = "$($c.Area)"; SidoObj = $csd
     Svc = $svc; SvcName = ($svc.Name -replace ' · ', '·')
     Place = $c.Place; Size = $c.Size; Days = $c.Days
     Title = $c.Title; Summary = $c.Summary; Body = @($c.Body | Where-Object { $_ })
     Photos = @($c.Photos | Where-Object { $_ } | ForEach-Object { "/images/cases/$_" })
     Comment = $c.Comment
-    Url = "/시공사례/$slug/"; Label = (AreaLabel $csd $c.Area)
+    Url = "/시공사례/$slug/"; Label = $(if ($csd) { AreaLabel $csd $c.Area } else { '' })
+    Meta = ((@(($c.Date -replace '-', '.'), $(if ($csd) { AreaLabel $csd $c.Area })) | Where-Object { $_ }) -join ' · ')
   }
-} | Sort-Object Date -Descending)
+} | Sort-Object @{ Expression = { $_.Date }; Descending = $true }, @{ Expression = { $_.Index } })
 
 function CaseCard-Html($c) {
   $img = if ($c.Photos.Count) { "<img class=""case-card__img"" src=""$($c.Photos[0])"" alt=""$($c.Title)"" loading=""lazy"">" } else { '<div class="case-card__img case-card__img--empty">바른철거</div>' }
@@ -353,7 +361,7 @@ function CaseCard-Html($c) {
           <a class="case-card" href="$($c.Url)">
             $img
             <div class="case-card__body">
-              <p class="case-card__meta"><span class="work__tag">$($c.SvcName)</span>$($c.Date -replace '-', '.') · $($c.Label)</p>
+              <p class="case-card__meta"><span class="work__tag">$($c.SvcName)</span>$($c.Meta)</p>
               <h3>$($c.Title)</h3>
               <p>$($c.Summary)</p>
             </div>
@@ -844,16 +852,20 @@ foreach ($s in $Services) {
 
 foreach ($c in $Cases) {
   $sd = $c.SidoObj
-  $areaUrl = AreaUrl $sd $c.Area
-  $full = if ($sd.Short -eq '세종') { $sd.Full } else { "$($sd.Full) $($c.Area)" }
-  $info = @(
-    "<div><dt>지역</dt><dd><a href=""$areaUrl"">$full</a></dd></div>",
-    "<div><dt>작업</dt><dd><a href=""$areaUrl$($c.Svc.Slug)/"">$($c.SvcName)</a></dd></div>"
-  )
+  $info = @()
+  if ($sd) {
+    $areaUrl = AreaUrl $sd $c.Area
+    $full = if ($sd.Short -eq '세종') { $sd.Full } else { "$($sd.Full) $($c.Area)" }
+    $svcLink = "$areaUrl$($c.Svc.Slug)/"; $svcLinkText = "$($c.Label) $($c.SvcName) 안내 →"
+    $info += "<div><dt>지역</dt><dd><a href=""$areaUrl"">$full</a></dd></div>"
+  } else {
+    $svcLink = ServiceUrl $c.Svc; $svcLinkText = "$($c.SvcName) 서비스 안내 →"
+  }
+  $info += "<div><dt>작업</dt><dd><a href=""$svcLink"">$($c.SvcName)</a></dd></div>"
   if ($c.Place) { $info += "<div><dt>현장</dt><dd>$($c.Place)</dd></div>" }
   if ($c.Size) { $info += "<div><dt>규모</dt><dd>$($c.Size)</dd></div>" }
   if ($c.Days) { $info += "<div><dt>작업 기간</dt><dd>$($c.Days)</dd></div>" }
-  $info += "<div><dt>작업일</dt><dd>$($c.Date -replace '-', '.')</dd></div>"
+  if ($c.Date) { $info += "<div><dt>작업일</dt><dd>$($c.Date -replace '-', '.')</dd></div>" }
 
   $hero = if ($c.Photos.Count) { "<img class=""case-post__hero"" src=""$($c.Photos[0])"" alt=""$($c.Title) 사진 1"">" } else { '' }
   $i = 1
@@ -862,7 +874,7 @@ foreach ($c in $Cases) {
     "<h2>현장 사진</h2><div class=""gallery"">$imgs</div>"
   } else { '' }
   $paras = ($c.Body | ForEach-Object { "<p>$_</p>" }) -join "`n          "
-  $quote = if ($c.Comment) { "<blockquote class=""case-quote""><p>$($c.Comment)</p><cite>$($c.Label) 고객님</cite></blockquote>" } else { '' }
+  $quote = if ($c.Comment) { "<blockquote class=""case-quote""><p>$($c.Comment)</p><cite>$((@($c.Label, '고객님') | Where-Object { $_ }) -join ' ')</cite></blockquote>" } else { '' }
 
   $related = @($Cases | Where-Object { $_.Url -ne $c.Url -and $_.Svc.Slug -eq $c.Svc.Slug } | Select-Object -First 3)
   if ($related.Count -lt 3) { $related += @($Cases | Where-Object { $_.Url -ne $c.Url -and $_.Svc.Slug -ne $c.Svc.Slug } | Select-Object -First (3 - $related.Count)) }
@@ -890,22 +902,23 @@ $(CaseGrid-Html $related)
         </div>
         <div class="case-post__links">
           <a href="/시공사례/" class="btn btn--outline">← 시공사례 목록</a>
-          <a href="$areaUrl$($c.Svc.Slug)/" class="btn btn--outline">$($c.Label) $($c.SvcName) 안내 →</a>
+          <a href="$svcLink" class="btn btn--outline">$svcLinkText</a>
         </div>
       </div>
     </section>
 $relatedHtml
 "@
   $jt = $c.Title -replace '\\', '' -replace '"', '\"'
+  $dateLd = if ($c.Date) { ',"datePublished":"' + $c.Date + '"' } else { '' }
   $imgLd = if ($c.Photos.Count) { ",""image"":""$Site$(Enc $c.Photos[0])""" } else { '' }
-  $ld = "  <script type=""application/ld+json"">{""@context"":""https://schema.org"",""@type"":""Article"",""headline"":""$jt"",""datePublished"":""$($c.Date)""$imgLd,""author"":{""@type"":""Organization"",""name"":""바른철거""},""publisher"":{""@type"":""Organization"",""name"":""바른철거"",""logo"":{""@type"":""ImageObject"",""url"":""$Site/images/logo.png""}},""mainEntityOfPage"":""$Site$(Enc $c.Url)""}</script>"
+  $ld = "  <script type=""application/ld+json"">{""@context"":""https://schema.org"",""@type"":""Article"",""headline"":""$jt""$dateLd$imgLd,""author"":{""@type"":""Organization"",""name"":""바른철거""},""publisher"":{""@type"":""Organization"",""name"":""바른철거"",""logo"":{""@type"":""ImageObject"",""url"":""$Site/images/logo.png""}},""mainEntityOfPage"":""$Site$(Enc $c.Url)""}</script>"
 
   Write-Page $c.Url (Layout @{
     Path = $c.Url
     Crumbs = @(@('시공사례', '/시공사례/'), @($c.SvcName, "/시공사례/$($c.Svc.Slug)/"), @($c.Title, $c.Url))
     Title = "$($c.Title) | 바른철거 시공사례"
     Desc = "$($c.Summary)"
-    H1 = $c.Title; Lead = "<span class=""work__tag"">$($c.SvcName)</span>$($c.Date -replace '-', '.') · $($c.Label)$(if ($c.Summary) { '<br>' + $c.Summary })"
+    H1 = $c.Title; Lead = "<span class=""work__tag"">$($c.SvcName)</span>$($c.Meta)$(if ($c.Summary) { '<br>' + $c.Summary })"
     Body = $body; Where = $c.Label; ExtraHead = $ld
     Image = $(if ($c.Photos.Count) { $c.Photos[0] } else { '' })
   })

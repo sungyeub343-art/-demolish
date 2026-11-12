@@ -329,7 +329,7 @@ a.service { display: block; color: inherit; }
 .case-info dd, .case-card h3 { overflow-wrap: anywhere; }
 .case-post__hero { width: 100%; border-radius: var(--radius); margin-bottom: 28px; }
 .case-info {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line);
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1px; background: var(--line);
   border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-bottom: 40px;
 }
 .case-info div { background: var(--white); padding: 16px 20px; }
