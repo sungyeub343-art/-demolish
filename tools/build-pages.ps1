@@ -288,11 +288,12 @@ $(Contact-Html $o.Where)
 
 function List-Html($items) { ($items | ForEach-Object { "<li>$_</li>" }) -join '' }
 
-function ServiceCards-Html([string]$prefix) {
+function ServiceCards-Html([string]$prefix, [string]$base) {
   $cards = $Services | ForEach-Object {
     $label = if ($prefix) { "$prefix $($_.Name)" } else { $_.Name }
+    $href = if ($base) { "$base$($_.Slug)/" } else { ServiceUrl $_ }
     @"
-          <a class="service" href="$(ServiceUrl $_)">
+          <a class="service" href="$href">
             <div class="service__icon">$($_.Icon)</div>
             <h3>$label</h3>
             <p>$($_.Short)</p>
@@ -493,6 +494,41 @@ $TypeNote = @{
   '군' = '단독주택, 창고, 축사 같은 현장은 장비 진입로와 작업 공간을 먼저 확인해야 합니다. 바른철거는 진입로와 작업 여건을 미리 살피고, 해체 신고와 폐기물 반출까지 함께 안내합니다.'
 }
 
+# 지역 × 서비스 페이지용: 서비스별·지역 유형별 안내 문구
+$SvcTypeNote = @{
+  '상가-원상복구' = @{
+    '구' = '상가가 밀집한 지역은 관리실 작업 규정과 주변 매장 영업시간을 함께 맞춰야 합니다. 작업 시간과 반출 동선을 관리실과 먼저 협의한 뒤 진행합니다.'
+    '시' = '시내 상가부터 외곽 대형 매장까지 규모가 다양합니다. 면적과 층수, 반출 동선을 현장에서 확인해 작업 인원과 차량을 맞춥니다.'
+    '군' = '읍·면 소재지의 상가나 단독 매장은 차량을 가까이 세울 수 있는 경우가 많아 반출이 수월한 편입니다. 이동 거리를 고려해 방문 횟수를 줄이도록 일정을 짭니다.'
+  }
+  '아파트-주택-철거' = @{
+    '구' = '아파트 단지가 많은 지역은 관리사무소 신고, 이웃 동의, 엘리베이터 보양이 필수입니다. 관리 규약에서 정한 작업 시간을 지켜 진행합니다.'
+    '시' = '아파트, 단독주택, 빌라가 섞여 있어 현장마다 반출 방법이 다릅니다. 엘리베이터가 없는 빌라는 계단 반출 인원을 따로 계획합니다.'
+    '군' = '단독주택과 농가 주택은 오래된 마감재가 여러 겹 덧대어진 경우가 많습니다. 현장을 확인해 철거 범위와 폐기물 양을 먼저 정리합니다.'
+  }
+  '인테리어-내부철거' = @{
+    '구' = '사무실과 매장이 밀집한 지역은 건물 출입 시간과 하역 공간이 제한되는 경우가 많습니다. 건물 관리 규정에 맞춰 반출 시간을 정합니다.'
+    '시' = '도심 상가와 사무실, 신도시 상가 입점 현장까지 고루 진행합니다. 다음 인테리어 공사 일정에 맞춰 철거를 마무리합니다.'
+    '군' = '식당, 카페, 사무실 같은 단독 매장도 진행합니다. 철거할 품목을 미리 정리해 주시면 한 번의 방문으로 끝낼 수 있도록 준비합니다.'
+  }
+  '건물-해체' = @{
+    '구' = '건물이 밀집한 지역은 인접 건물과 보행자 안전이 가장 중요합니다. 가설 울타리와 분진망을 설치하고, 해체 허가·신고 절차를 거쳐 진행합니다.'
+    '시' = '노후 주택, 상가 건물, 공장·창고까지 구조와 규모가 다양합니다. 구조와 진입로를 확인해 장비 규모를 정하고, 해체 허가·신고 서류 준비를 돕습니다.'
+    '군' = '단독주택, 창고, 축사 해체가 많습니다. 장비 진입로와 작업 공간을 먼저 확인하고, 해체 신고부터 멸실 신고까지 안내합니다.'
+  }
+  '콘크리트-부분철거' = @{
+    '구' = '상가 출입구 확장, 계단·엘리베이터 개구부처럼 건물 안에서 하는 작업이 많습니다. 습식 커팅으로 분진을 줄이고 건물 규정 시간에 맞춰 작업합니다.'
+    '시' = '상가·주택 개구부부터 공장 바닥 슬라브 절단까지 진행합니다. 용수와 전원 사용 여부를 미리 확인해 작업을 준비합니다.'
+    '군' = '창고·주택의 문·창문 신설이나 옹벽 정리 같은 작업을 진행합니다. 현장에 용수나 전원이 없으면 필요한 장비를 따로 챙겨 갑니다.'
+  }
+  '폐기물-처리' = @{
+    '구' = '골목이 좁거나 주정차가 어려운 곳은 차량 크기와 상차 시간을 미리 정해야 합니다. 현장 여건에 맞는 차량으로 반출합니다.'
+    '시' = '소량 폐기물부터 공장·창고 정리까지 양이 다양합니다. 사진으로 양을 확인해 차량 크기와 대수를 안내해 드립니다.'
+    '군' = '창고·축사 정리나 주택 정리 폐기물을 수거합니다. 이동 거리를 고려해 한 번에 반출할 수 있도록 차량을 맞춥니다.'
+  }
+}
+$ComboCount = 0
+
 $n = 0
 foreach ($sd in $Sidos) {
   foreach ($a in $sd.Areas) {
@@ -544,7 +580,7 @@ foreach ($sd in $Sidos) {
           <p class="section__eyebrow">SERVICES</p>
           <h2 class="section__title">$label 철거 서비스</h2>
         </div>
-$(ServiceCards-Html $label)
+$(ServiceCards-Html $label (AreaUrl $sd $a))
       </div>
     </section>
 $($ProcessHtml -replace 'section section--gray', 'section')
@@ -578,6 +614,91 @@ $siblingBlock
       H1 = "$label <em>철거</em>"; Lead = $lead
       Body = $body; Where = $label
     })
+
+    # ----- 5-1) 지역 × 서비스 페이지  /지역/{시도}/{시군구}/{서비스}/ -----
+    $areaUrl = AreaUrl $sd $a
+    $si = 0
+    foreach ($svc in $Services) {
+      $si++
+      $sname = $svc.Name -replace ' · ', '·'
+      $url = "$areaUrl$($svc.Slug)/"
+      $clead = switch (($n + $si) % 3) {
+        0 { "$full 현장의 $sname, 바른철거가 직접 시공합니다. $($svc.Short)" }
+        1 { "$full $sname 문의는 바른철거로 연락주세요. 현장을 직접 확인한 뒤 정확한 견적을 드리고, 견적 그대로 진행합니다." }
+        2 { "바른철거는 $full 현장까지 직접 찾아갑니다. $sname 작업 범위를 확인하고 폐기물 반출까지 한 번에 마무리합니다." }
+      }
+      $cfaq = @($svc.Faq) + , @("$label $($sname)도 출장 가능한가요?", "네. 바른철거는 서울 동대문구에 사무실을 두고 전국으로 출장합니다. $full 현장도 위치와 작업 범위를 알려주시면 방문 일정을 잡아 드립니다.")
+      if ($svc.Slug -eq '건물-해체') {
+        $cfaq += , @("$label 해체 허가·신고는 어디에 하나요?", "관할 행정기관($office)에 해체 허가 또는 해체 신고를 합니다. 건물 규모와 구조에 따라 허가 대상인지 신고 대상인지가 달라지며, 바른철거가 필요한 서류 준비를 도와드립니다.")
+      }
+      $otherSvc = ($Services | Where-Object { $_.Slug -ne $svc.Slug } | ForEach-Object { "<a class=""chip"" href=""$areaUrl$($_.Slug)/"">$($_.Name -replace ' · ', '·')</a>" }) -join ''
+      $sibSvc = ($sd.Areas | Where-Object { $_ -ne $a } | ForEach-Object { "<a class=""chip"" href=""$(AreaUrl $sd $_)$($svc.Slug)/"">$_</a>" }) -join ''
+      $sibSvcBlock = if ($sibSvc) { @"
+        <div class="block">
+          <h2>$($sd.Full) 다른 지역 $sname</h2>
+          <div class="chips">$sibSvc</div>
+        </div>
+"@ } else { '' }
+
+      $cbody = @"
+    <section class="section">
+      <div class="container prose">
+        <div class="block">
+          <h2>$label $sname 안내</h2>
+          <p>$($svc.Lead)</p>
+          <p>$($SvcTypeNote[$svc.Slug][$type])</p>
+        </div>
+        <div class="block">
+          <h2>이럴 때 맡겨주세요</h2>
+          <ul class="check-list">$(List-Html $svc.Cases)</ul>
+        </div>
+        <div class="block">
+          <h2>작업 범위</h2>
+          <ul class="check-list">$(List-Html $svc.Scope)</ul>
+        </div>
+        <div class="block">
+          <h2>견적에 영향을 주는 요소</h2>
+          <ul class="check-list">$(List-Html $svc.Factors)</ul>
+          <p>현장 방문 견적은 무료입니다. 사진을 먼저 보내주시면 대략적인 금액을 안내해 드립니다.</p>
+        </div>
+      </div>
+    </section>
+$ProcessHtml
+    <section class="section" id="faq">
+      <div class="container container--narrow">
+        <div class="section__head">
+          <p class="section__eyebrow">FAQ</p>
+          <h2 class="section__title">$label $sname 자주 묻는 질문</h2>
+        </div>
+        <div class="faq">
+$(Faq-Html $cfaq)
+        </div>
+      </div>
+    </section>
+    <section class="section section--gray">
+      <div class="container prose">
+        <div class="block">
+          <h2>$label 다른 철거 서비스</h2>
+          <div class="chips"><a class="chip" href="$areaUrl">$label 철거 전체</a>$otherSvc</div>
+        </div>
+$sibSvcBlock
+        <div class="block">
+          <h2>$sname 서비스 자세히 보기</h2>
+          <p><a href="$(ServiceUrl $svc)">$sname 서비스 안내 →</a></p>
+        </div>
+      </div>
+    </section>
+"@
+      $ccrumbs = $crumbs + , @($sname, $url)
+      Write-Page $url (Layout @{
+        Path = $url; Crumbs = $ccrumbs
+        Title = "$label $sname | 무료 현장 견적 - 바른철거"
+        Desc = "$full $sname 전문 바른철거. $($svc.Short) 연중무휴 상담 $Tel."
+        H1 = "$label <em>$sname</em>"; Lead = $clead
+        Body = $cbody; Where = "$label $sname"
+      })
+      $ComboCount++
+    }
   }
 }
 
@@ -589,10 +710,10 @@ $xml = New-Object System.Text.StringBuilder
 [void]$xml.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
 [void]$xml.AppendLine('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
 foreach ($u in $urls) {
-  $pri = if ($u -eq '/') { '1.0' } elseif ($u -match '^/서비스/') { '0.8' } elseif (($u.Trim('/').Split('/')).Count -le 2) { '0.7' } else { '0.6' }
+  $pri = if ($u -eq '/') { '1.0' } elseif ($u -match '^/서비스/') { '0.8' } elseif (($u.Trim('/').Split('/')).Count -le 2) { '0.7' } elseif (($u.Trim('/').Split('/')).Count -eq 3) { '0.6' } else { '0.5' }
   [void]$xml.AppendLine("  <url><loc>$Site$(Enc $u)</loc><lastmod>$Today</lastmod><priority>$pri</priority></url>")
 }
 [void]$xml.AppendLine('</urlset>')
 [IO.File]::WriteAllText((Join-Path $Root 'sitemap.xml'), $xml.ToString(), $Utf8)
 
-Write-Host "완료: 페이지 $($Sitemap.Count)개 생성 (서비스 $($Services.Count + 1), 지역 $($Sitemap.Count - $Services.Count - 1)), sitemap URL $($urls.Count)개"
+Write-Host "완료: 페이지 $($Sitemap.Count)개 생성 (서비스 $($Services.Count + 1), 지역 $($Sitemap.Count - $Services.Count - 1 - $ComboCount), 지역×서비스 $ComboCount), sitemap URL $($urls.Count)개"
