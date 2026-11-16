@@ -18,6 +18,7 @@ if (-not $CasesFile) { $CasesFile = Join-Path $PSScriptRoot 'cases.ps1' }
 $Site = 'https://demolish.co.kr'
 $Tel = '010-3946-3614'
 $Today = (Get-Date).ToString('yyyy-MM-dd')
+$ServicesPosted = '2026-11-12'   # 서비스 안내 페이지를 처음 올린 날 (RSS 용)
 $Utf8 = New-Object System.Text.UTF8Encoding $false
 
 # ---------------------------------------------------------
@@ -221,7 +222,10 @@ function Layout($o) {
   <meta name="description" content="$($o.Desc)">
 $(if ($o.NoIndex) { '  <meta name="robots" content="noindex, follow">' })
   <link rel="canonical" href="$canon">
+  <link rel="alternate" type="application/rss+xml" title="바른철거 시공사례" href="$Site/rss.xml">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="바른철거">
+  <meta property="og:locale" content="ko_KR">
   <meta property="og:title" content="$($o.Title)">
   <meta property="og:description" content="$($o.Desc)">
   <meta property="og:url" content="$canon">
@@ -349,7 +353,7 @@ $Cases = @(@(& $CasesFile | Where-Object { $_ }) | ForEach-Object {
     Place = $c.Place; Size = $c.Size; Days = $c.Days
     Title = $c.Title; Summary = $c.Summary; Body = @($c.Body | Where-Object { $_ })
     Photos = @($c.Photos | Where-Object { $_ } | ForEach-Object { "/images/cases/$_" })
-    Comment = $c.Comment
+    Comment = $c.Comment; Posted = "$($c.Posted)"
     Url = "/시공사례/$slug/"; Label = $(if ($csd) { AreaLabel $csd $c.Area } else { '' })
     Meta = ((@(($c.Date -replace '-', '.'), $(if ($csd) { AreaLabel $csd $c.Area })) | Where-Object { $_ }) -join ' · ')
   }
@@ -939,7 +943,35 @@ if ($newIndex -eq $indexText -and $indexText -notmatch 'CASES:START') { Write-Wa
 [IO.File]::WriteAllText((Join-Path $Out 'index.html'), $newIndex, $Utf8)
 
 # ---------------------------------------------------------
-# 7) sitemap.xml
+# 7) rss.xml  (네이버 서치어드바이저 RSS 제출용: 시공사례 + 서비스 안내)
+# ---------------------------------------------------------
+function Rss-Date([string]$d) {
+  if (-not $d) { return '' }
+  ([DateTime]::ParseExact($d, 'yyyy-MM-dd', $null)).ToString('ddd, dd MMM yyyy 09:00:00 +0900', [Globalization.CultureInfo]::InvariantCulture)
+}
+function Xml-Esc([string]$s) { [Security.SecurityElement]::Escape($s) }
+$items = @()
+foreach ($c in $Cases) {
+  $pd = if ($c.Posted) { $c.Posted } else { $c.Date }
+  $items += [pscustomobject]@{ Title = $c.Title; Url = $c.Url; Desc = $c.Summary; Date = $pd; Cat = $c.SvcName }
+}
+foreach ($s in $Services) {
+  $items += [pscustomobject]@{ Title = "$($s.Name -replace ' · ', '·') 서비스 안내"; Url = (ServiceUrl $s); Desc = $s.Lead; Date = $ServicesPosted; Cat = '서비스' }
+}
+$rss = New-Object System.Text.StringBuilder
+[void]$rss.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
+[void]$rss.AppendLine('<rss version="2.0"><channel>')
+[void]$rss.AppendLine("<title>바른철거 - 철거 시공사례</title><link>$Site/</link><description>상가 원상복구, 인테리어 철거, 건물 해체 등 바른철거 철거 시공사례와 서비스 안내</description><language>ko</language><lastBuildDate>$(Rss-Date $Today)</lastBuildDate>")
+foreach ($it in ($items | Sort-Object @{ Expression = { $_.Date }; Descending = $true })) {
+  $u = $Site + (Enc $it.Url)
+  $pub = if ($it.Date) { "<pubDate>$(Rss-Date $it.Date)</pubDate>" } else { '' }
+  [void]$rss.AppendLine("<item><title>$(Xml-Esc $it.Title)</title><link>$u</link><guid isPermaLink=""true"">$u</guid><description>$(Xml-Esc $it.Desc)</description><category>$(Xml-Esc $it.Cat)</category>$pub</item>")
+}
+[void]$rss.AppendLine('</channel></rss>')
+[IO.File]::WriteAllText((Join-Path $Out 'rss.xml'), $rss.ToString(), $Utf8)
+
+# ---------------------------------------------------------
+# 8) sitemap.xml
 # ---------------------------------------------------------
 $urls = @('/') + $Sitemap
 $xml = New-Object System.Text.StringBuilder
