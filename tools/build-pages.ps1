@@ -880,6 +880,17 @@ foreach ($c in $Cases) {
   $paras = ($c.Body | ForEach-Object { "<p>$_</p>" }) -join "`n          "
   $quote = if ($c.Comment) { "<blockquote class=""case-quote""><p>$($c.Comment)</p><cite>$((@($c.Label, '고객님') | Where-Object { $_ }) -join ' ')</cite></blockquote>" } else { '' }
 
+  # 서울 출장 안내 (사무실 위치·출장 범위는 사실 정보. 현장 지역을 뜻하지 않음)
+  $seoul = $Sidos | Where-Object { $_.Short -eq '서울' } | Select-Object -First 1
+  $seoulChips = ($seoul.Areas | ForEach-Object { "<a class=""chip"" href=""$(AreaUrl $seoul $_)$($c.Svc.Slug)/"">$_</a>" }) -join ''
+  $seoulHtml = @"
+        <div class="case-area">
+          <h2>서울 $($c.SvcName) 출장 안내</h2>
+          <p>바른철거는 서울 동대문구 왕산로에 사무실이 있으며, 서울 25개 구 전 지역과 전국으로 출장합니다. 이 사례와 같은 $($c.SvcName) 작업을 아래 서울 지역별 페이지에서도 확인하실 수 있습니다. 상담 <a href="tel:010-3946-3614">010-3946-3614</a></p>
+          <div class="chips">$seoulChips</div>
+        </div>
+"@
+
   $related = @($Cases | Where-Object { $_.Url -ne $c.Url -and $_.Svc.Slug -eq $c.Svc.Slug } | Select-Object -First 3)
   if ($related.Count -lt 3) { $related += @($Cases | Where-Object { $_.Url -ne $c.Url -and $_.Svc.Slug -ne $c.Svc.Slug } | Select-Object -First (3 - $related.Count)) }
   $relatedHtml = if ($related.Count) { @"
@@ -904,6 +915,7 @@ $(CaseGrid-Html $related)
           $gallery
           $quote
         </div>
+$seoulHtml
         <div class="case-post__links">
           <a href="/시공사례/" class="btn btn--outline">← 시공사례 목록</a>
           <a href="$svcLink" class="btn btn--outline">$svcLinkText</a>

@@ -345,6 +345,10 @@ a.service { display: block; color: inherit; }
 }
 .case-quote p { color: var(--text); font-size: 17px; font-weight: 600; margin-bottom: 8px; }
 .case-quote cite { font-style: normal; font-size: 14px; color: var(--text-sub); }
+.case-area { margin-top: 44px; padding: 24px; border-radius: 12px; background: #f5f6f8; }
+.case-area h2 { margin: 0 0 8px; font-size: 1.15rem; }
+.case-area p { margin: 0 0 14px; line-height: 1.7; color: #444; }
+.case-area a[href^="tel:"] { font-weight: 700; color: inherit; }
 .case-post__links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 44px; }
 
 /* =========================================
