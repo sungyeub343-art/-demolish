@@ -248,6 +248,7 @@ $($o.ExtraHead)
         <a href="/서비스/">서비스</a>
         <a href="/지역/">지역별</a>
         <a href="/시공사례/">시공사례</a>
+        <a href="/뉴스/">뉴스</a>
         <a href="/#process">진행과정</a>
         <a href="/#faq">FAQ</a>
         <a href="#contact" class="nav__cta">무료견적</a>
@@ -359,6 +360,23 @@ $Cases = @(@(& $CasesFile | Where-Object { $_ }) | ForEach-Object {
   }
 } | Sort-Object @{ Expression = { $_.Date }; Descending = $true }, @{ Expression = { $_.Index } })
 
+# 철거 뉴스 데이터 읽기 (tools\news.ps1)
+$NewsFile = Join-Path $PSScriptRoot 'news.ps1'
+$newsIndex = 0
+$News = @()
+if (Test-Path $NewsFile) {
+  $News = @(@(& $NewsFile | Where-Object { $_ }) | ForEach-Object {
+    $newsIndex++
+    if (-not $_.Url -or -not $_.Source) { throw "뉴스 '$($_.Title)': Source 와 Url 은 꼭 적어야 합니다." }
+    [pscustomobject]@{
+      Index = $newsIndex; Date = "$($_.Date)"; Posted = "$($_.Posted)"
+      Source = $_.Source; SrcUrl = $_.Url; Title = $_.Title; Summary = $_.Summary
+      Points = @($_.Points | Where-Object { $_ }); Note = $_.Note
+      Url = "/뉴스/$($_.Slug)/"
+    }
+  } | Sort-Object @{ Expression = { $_.Date }; Descending = $true }, @{ Expression = { $_.Index } })
+}
+
 function CaseCard-Html($c) {
   $img = if ($c.Photos.Count) { "<img class=""case-card__img"" src=""$($c.Photos[0])"" alt=""$($c.Title)"" loading=""lazy"">" } else { '<div class="case-card__img case-card__img--empty">바른철거</div>' }
   @"
@@ -415,7 +433,7 @@ $(CaseGrid-Html (@($list) | Select-Object -First 6))
 # ---------------------------------------------------------
 # 기존 생성 폴더 정리
 # ---------------------------------------------------------
-foreach ($d in '서비스', '지역', '시공사례') {
+foreach ($d in '서비스', '지역', '시공사례', '뉴스') {
   $p = Join-Path $Out $d
   if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
 }
@@ -955,6 +973,72 @@ if ($newIndex -eq $indexText -and $indexText -notmatch 'CASES:START') { Write-Wa
 [IO.File]::WriteAllText((Join-Path $Out 'index.html'), $newIndex, $Utf8)
 
 # ---------------------------------------------------------
+# 6-2) 철거 뉴스  /뉴스/, /뉴스/{글}/
+# ---------------------------------------------------------
+function NewsItem-Html($n) {
+  @"
+          <a class="news-item" href="$($n.Url)">
+            <p class="news-item__meta">$($n.Date -replace '-', '.') · $($n.Source)</p>
+            <h3>$($n.Title)</h3>
+            <p>$($n.Summary)</p>
+          </a>
+"@
+}
+$newsListHtml = if ($News.Count) { "        <div class=""news-list"">`n$((@($News) | ForEach-Object { NewsItem-Html $_ }) -join "`n")`n        </div>" } else { '<p class="empty-state">곧 철거 관련 소식을 올려 드리겠습니다.</p>' }
+Write-Page '/뉴스/' (Layout @{
+  Path = '/뉴스/'; Crumbs = @(, @('철거 뉴스', '/뉴스/'))
+  Title = '철거 뉴스 | 해체공사·철거 관련 최신 소식 - 바른철거'
+  Desc = '해체공사 안전 제도, 도시재생 철거, 철거부지 활용 등 언론에 보도된 철거 관련 소식을 바른철거가 정리해 드립니다.'
+  H1 = '<em>철거</em> 뉴스'
+  Lead = '언론에 보도된 철거·해체공사 관련 소식을 요약해 드립니다. 자세한 내용은 각 글의 원문 기사에서 확인하실 수 있습니다.'
+  Body = @"
+    <section class="section">
+      <div class="container">
+$newsListHtml
+      </div>
+    </section>
+"@
+  Where = ''; NoIndex = ($News.Count -eq 0)
+}) ($News.Count -eq 0)
+
+foreach ($n in $News) {
+  $pts = ($n.Points | ForEach-Object { "<li>$_</li>" }) -join "`n            "
+  $note = if ($n.Note) { "<div class=""case-area""><h2>바른철거 한마디</h2><p>$($n.Note)</p><p>철거 상담 <a href=""tel:$Tel"">$Tel</a> · 서울 전 지역·전국 출장</p></div>" } else { '' }
+  $others = @($News | Where-Object { $_.Url -ne $n.Url } | Select-Object -First 4)
+  $othersHtml = if ($others.Count) { "<div class=""news-list news-list--more""><h2>다른 철거 뉴스</h2>$((@($others) | ForEach-Object { NewsItem-Html $_ }) -join '')</div>" } else { '' }
+  $body = @"
+    <section class="section">
+      <div class="container case-post">
+        <dl class="case-info"><div><dt>보도</dt><dd>$($n.Source)</dd></div><div><dt>기사 날짜</dt><dd>$($n.Date -replace '-', '.')</dd></div></dl>
+        <div class="prose">
+          <h2>기사 요약</h2>
+          <ul>
+            $pts
+          </ul>
+          <p class="news-source">출처: $($n.Source) · <a href="$($n.SrcUrl)" target="_blank" rel="noopener nofollow">원문 기사 보기 ↗</a><br><small>위 내용은 바른철거가 원문 기사를 요약한 것입니다. 정확한 내용은 원문을 확인해 주세요.</small></p>
+        </div>
+        $note
+        $othersHtml
+        <div class="case-post__links">
+          <a href="/뉴스/" class="btn btn--outline">← 철거 뉴스 목록</a>
+          <a href="/시공사례/" class="btn btn--outline">바른철거 시공사례 보기 →</a>
+        </div>
+      </div>
+    </section>
+"@
+  $jt = $n.Title -replace '\\', '' -replace '"', '\"'
+  $ld = "  <script type=""application/ld+json"">{""@context"":""https://schema.org"",""@type"":""Article"",""headline"":""$jt"",""datePublished"":""$(if ($n.Posted) { $n.Posted } else { $n.Date })"",""author"":{""@type"":""Organization"",""name"":""바른철거""},""publisher"":{""@type"":""Organization"",""name"":""바른철거"",""logo"":{""@type"":""ImageObject"",""url"":""$Site/images/logo.png""}},""isBasedOn"":""$($n.SrcUrl)"",""mainEntityOfPage"":""$Site$(Enc $n.Url)""}</script>"
+  Write-Page $n.Url (Layout @{
+    Path = $n.Url
+    Crumbs = @(@('철거 뉴스', '/뉴스/'), @($n.Title, $n.Url))
+    Title = "$($n.Title) | 바른철거 철거 뉴스"
+    Desc = $n.Summary
+    H1 = $n.Title; Lead = "<span class=""work__tag"">철거 뉴스</span>$($n.Date -replace '-', '.') · $($n.Source)<br>$($n.Summary)"
+    Body = $body; Where = ''; ExtraHead = $ld
+  })
+}
+
+# ---------------------------------------------------------
 # 7) rss.xml  (네이버 서치어드바이저 RSS 제출용: 시공사례 + 서비스 안내)
 # ---------------------------------------------------------
 function Rss-Date([string]$d) {
@@ -966,6 +1050,9 @@ $items = @()
 foreach ($c in $Cases) {
   $pd = if ($c.Posted) { $c.Posted } else { $c.Date }
   $items += [pscustomobject]@{ Title = $c.Title; Url = $c.Url; Desc = $c.Summary; Date = $pd; Cat = $c.SvcName }
+}
+foreach ($n in $News) {
+  $items += [pscustomobject]@{ Title = $n.Title; Url = $n.Url; Desc = $n.Summary; Date = $(if ($n.Posted) { $n.Posted } else { $n.Date }); Cat = '철거 뉴스' }
 }
 foreach ($s in $Services) {
   $items += [pscustomobject]@{ Title = "$($s.Name -replace ' · ', '·') 서비스 안내"; Url = (ServiceUrl $s); Desc = $s.Lead; Date = $ServicesPosted; Cat = '서비스' }
