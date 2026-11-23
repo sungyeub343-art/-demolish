@@ -248,6 +248,7 @@ $($o.ExtraHead)
         <a href="/서비스/">서비스</a>
         <a href="/지역/">지역별</a>
         <a href="/시공사례/">시공사례</a>
+        <a href="/철거가이드/">가이드</a>
         <a href="/뉴스/">뉴스</a>
         <a href="/#process">진행과정</a>
         <a href="/#faq">FAQ</a>
@@ -377,6 +378,19 @@ if (Test-Path $NewsFile) {
   } | Sort-Object @{ Expression = { $_.Date }; Descending = $true }, @{ Expression = { $_.Index } })
 }
 
+# 철거 가이드 데이터 읽기 (tools\guides.ps1)
+$GuidesFile = Join-Path $PSScriptRoot 'guides.ps1'
+$Guides = @()
+if (Test-Path $GuidesFile) {
+  $Guides = @(@(& $GuidesFile | Where-Object { $_ }) | ForEach-Object {
+    [pscustomobject]@{
+      Posted = "$($_.Posted)"; Title = $_.Title; Summary = $_.Summary
+      Sections = @($_.Sections); Refs = @($_.Refs | Where-Object { $_ })
+      Url = "/철거가이드/$($_.Slug)/"
+    }
+  })
+}
+
 function CaseCard-Html($c) {
   $img = if ($c.Photos.Count) { "<img class=""case-card__img"" src=""$($c.Photos[0])"" alt=""$($c.Title)"" loading=""lazy"">" } else { '<div class="case-card__img case-card__img--empty">바른철거</div>' }
   @"
@@ -433,7 +447,7 @@ $(CaseGrid-Html (@($list) | Select-Object -First 6))
 # ---------------------------------------------------------
 # 기존 생성 폴더 정리
 # ---------------------------------------------------------
-foreach ($d in '서비스', '지역', '시공사례', '뉴스') {
+foreach ($d in '서비스', '지역', '시공사례', '뉴스', '철거가이드') {
   $p = Join-Path $Out $d
   if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
 }
@@ -973,6 +987,76 @@ if ($newIndex -eq $indexText -and $indexText -notmatch 'CASES:START') { Write-Wa
 [IO.File]::WriteAllText((Join-Path $Out 'index.html'), $newIndex, $Utf8)
 
 # ---------------------------------------------------------
+# 6-1) 철거 가이드  /철거가이드/, /철거가이드/{글}/
+# ---------------------------------------------------------
+function GuideItem-Html($gd) {
+  @"
+          <a class="news-item" href="$($gd.Url)">
+            <p class="news-item__meta">철거 가이드</p>
+            <h3>$($gd.Title)</h3>
+            <p>$($gd.Summary)</p>
+          </a>
+"@
+}
+if ($Guides.Count) {
+  Write-Page '/철거가이드/' (Layout @{
+    Path = '/철거가이드/'; Crumbs = @(, @('철거 가이드', '/철거가이드/'))
+    Title = '철거 가이드 | 해체 허가·석면조사·폐기물 처리 안내 - 바른철거'
+    Desc = '건물 해체 허가·신고 기준, 철거 전 석면조사, 철거 폐기물 5톤 기준 등 철거를 맡기기 전에 알아 두면 좋은 내용을 정리했습니다.'
+    H1 = '<em>철거</em> 가이드'
+    Lead = '철거를 맡기기 전에 알아 두면 좋은 절차와 기준을 쉽게 정리했습니다.'
+    Body = @"
+    <section class="section">
+      <div class="container">
+        <div class="news-list">
+$((@($Guides) | ForEach-Object { GuideItem-Html $_ }) -join "`n")
+        </div>
+      </div>
+    </section>
+"@
+    Where = ''
+  })
+}
+foreach ($gd in $Guides) {
+  $secs = foreach ($s in $gd.Sections) {
+    $h = "<h2>$($s.H)</h2>"
+    $ps = (@($s.P) | Where-Object { $_ } | ForEach-Object { "<p>$_</p>" }) -join ''
+    $ls = if (@($s.L | Where-Object { $_ }).Count) { '<ul>' + ((@($s.L) | ForEach-Object { "<li>$_</li>" }) -join '') + '</ul>' } else { '' }
+    # 기본은 문단 → 목록. ListFirst = $true 이면 목록 → 문단
+    if ($s.ListFirst) { "$h$ls$ps" } else { "$h$ps$ls" }
+  }
+  $refs = if ($gd.Refs.Count) { '<p class="news-source">참고 자료<br>' + ((@($gd.Refs) | ForEach-Object { "· <a href=""$($_.Url)"" target=""_blank"" rel=""noopener nofollow"">$($_.Name) ↗</a>" }) -join '<br>') + '<br><small>법 기준과 지자체 절차는 바뀔 수 있습니다. 공사 전에 관할 기관에 꼭 확인해 주세요.</small></p>' } else { '' }
+  $others = @($Guides | Where-Object { $_.Url -ne $gd.Url })
+  $othersHtml = if ($others.Count) { "<div class=""news-list news-list--more""><h2>다른 철거 가이드</h2>$((@($others) | ForEach-Object { GuideItem-Html $_ }) -join '')</div>" } else { '' }
+  $body = @"
+    <section class="section">
+      <div class="container case-post">
+        <div class="prose">
+          $($secs -join "`n          ")
+          $refs
+        </div>
+        <div class="case-area"><h2>철거 상담</h2><p>현장 사진을 보내 주시면 필요한 절차와 예상 작업 범위를 안내해 드립니다. 서울 전 지역·전국 출장, 연중무휴 상담 <a href="tel:$Tel">$Tel</a></p></div>
+        $othersHtml
+        <div class="case-post__links">
+          <a href="/철거가이드/" class="btn btn--outline">← 철거 가이드 목록</a>
+          <a href="/시공사례/" class="btn btn--outline">바른철거 시공사례 보기 →</a>
+        </div>
+      </div>
+    </section>
+"@
+  $jt = $gd.Title -replace '\\', '' -replace '"', '\"'
+  $ld = "  <script type=""application/ld+json"">{""@context"":""https://schema.org"",""@type"":""Article"",""headline"":""$jt"",""datePublished"":""$($gd.Posted)"",""author"":{""@type"":""Organization"",""name"":""바른철거""},""publisher"":{""@type"":""Organization"",""name"":""바른철거"",""logo"":{""@type"":""ImageObject"",""url"":""$Site/images/logo.png""}},""mainEntityOfPage"":""$Site$(Enc $gd.Url)""}</script>"
+  Write-Page $gd.Url (Layout @{
+    Path = $gd.Url
+    Crumbs = @(@('철거 가이드', '/철거가이드/'), @($gd.Title, $gd.Url))
+    Title = "$($gd.Title) | 바른철거 철거 가이드"
+    Desc = $gd.Summary
+    H1 = $gd.Title; Lead = "<span class=""work__tag"">철거 가이드</span><br>$($gd.Summary)"
+    Body = $body; Where = ''; ExtraHead = $ld
+  })
+}
+
+# ---------------------------------------------------------
 # 6-2) 철거 뉴스  /뉴스/, /뉴스/{글}/
 # ---------------------------------------------------------
 function NewsItem-Html($n) {
@@ -1051,8 +1135,11 @@ foreach ($c in $Cases) {
   $pd = if ($c.Posted) { $c.Posted } else { $c.Date }
   $items += [pscustomobject]@{ Title = $c.Title; Url = $c.Url; Desc = $c.Summary; Date = $pd; Cat = $c.SvcName }
 }
+foreach ($gd in $Guides) {
+  $items += [pscustomobject]@{ Title = $gd.Title; Url = $gd.Url; Desc = $gd.Summary; Date = $gd.Posted; Cat = '철거 가이드' }
+}
 foreach ($n in $News) {
-  $items += [pscustomobject]@{ Title = $n.Title; Url = $n.Url; Desc = $n.Summary; Date = $(if ($n.Posted) { $n.Posted } else { $n.Date }); Cat = '철거 뉴스' }
+  $items +=[pscustomobject]@{ Title = $n.Title; Url = $n.Url; Desc = $n.Summary; Date = $(if ($n.Posted) { $n.Posted } else { $n.Date }); Cat = '철거 뉴스' }
 }
 foreach ($s in $Services) {
   $items += [pscustomobject]@{ Title = "$($s.Name -replace ' · ', '·') 서비스 안내"; Url = (ServiceUrl $s); Desc = $s.Lead; Date = $ServicesPosted; Cat = '서비스' }
