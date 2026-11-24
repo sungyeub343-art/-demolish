@@ -284,6 +284,7 @@ $(Contact-Html $o.Where)
         상호: 바른철거 | 대표: 남성엽<br>
         주소: 서울 동대문구 왕산로 25 | 전화: $Tel
       </p>
+      $FooterLinks
       <p class="footer__copy">© <span id="year"></span> 바른철거. All rights reserved.</p>
     </div>
   </footer>
@@ -387,9 +388,15 @@ if (Test-Path $GuidesFile) {
       Posted = "$($_.Posted)"; Title = $_.Title; Summary = $_.Summary
       Sections = @($_.Sections); Refs = @($_.Refs | Where-Object { $_ })
       Url = "/철거가이드/$($_.Slug)/"
+      Short = ($_.Title -replace '\s*[\(?].*$', '' -replace '\s*(,|—).*$', '')
     }
   })
 }
+
+# 모든 페이지 아래쪽(footer)에 들어가는 철거 가이드 링크
+$FooterLinks = if ($Guides.Count) {
+  '<p class="footer__links"><a href="/철거가이드/">철거 가이드</a> · ' + ((@($Guides) | ForEach-Object { "<a href=""$($_.Url)"">$($_.Short)</a>" }) -join ' · ') + ' · <a href="/시공사례/">시공사례</a> · <a href="/뉴스/">철거 뉴스</a></p>'
+} else { '' }
 
 function CaseCard-Html($c) {
   $img = if ($c.Photos.Count) { "<img class=""case-card__img"" src=""$($c.Photos[0])"" alt=""$($c.Title)"" loading=""lazy"">" } else { '<div class="case-card__img case-card__img--empty">바른철거</div>' }
@@ -983,6 +990,34 @@ $homeCases
 "@
 $indexText = [IO.File]::ReadAllText((Join-Path $Root 'index.html'), $Utf8)
 $newIndex = [regex]::Replace($indexText, '(?s)<!-- CASES:START.*?<!-- CASES:END -->', { param($m) $homeBlock.Trim() })
+
+# 메인 페이지 "철거 가이드 · 뉴스" 영역 (INFO:START ~ INFO:END)
+$homeGuides = (@($Guides) | Select-Object -First 4 | ForEach-Object { "<li><a href=""$($_.Url)"">$($_.Title)</a></li>" }) -join ''
+$homeNews = (@($News) | Select-Object -First 4 | ForEach-Object { "<li><a href=""$($_.Url)"">$($_.Title)</a><small>$($_.Date -replace '-', '.') · $($_.Source)</small></li>" }) -join ''
+$infoBlock = @"
+<!-- INFO:START (tools\build-pages.ps1 이 자동으로 채웁니다. 직접 고치지 마세요) -->
+        <div class="section__head">
+          <p class="section__eyebrow">GUIDE &amp; NEWS</p>
+          <h2 class="section__title">철거 전에 알아 두면 좋은 정보</h2>
+        </div>
+        <div class="info-cols">
+          <div class="info-col">
+            <h3>철거 가이드</h3>
+            <ul>$homeGuides</ul>
+            <a href="/철거가이드/" class="info-col__more">가이드 전체 보기 →</a>
+          </div>
+          <div class="info-col">
+            <h3>철거 뉴스</h3>
+            <ul>$homeNews</ul>
+            <a href="/뉴스/" class="info-col__more">뉴스 전체 보기 →</a>
+          </div>
+        </div>
+        <!-- INFO:END -->
+"@
+$newIndex = [regex]::Replace($newIndex, '(?s)<!-- INFO:START.*?<!-- INFO:END -->', { param($m) $infoBlock.Trim() })
+# 메인 페이지 footer 에도 가이드 링크
+$newIndex = [regex]::Replace($newIndex, '(?s)\s*<p class="footer__links">.*?</p>', '')
+$newIndex = $newIndex -replace '(<p class="footer__copy">)', "$FooterLinks`n      `$1"
 if ($newIndex -eq $indexText -and $indexText -notmatch 'CASES:START') { Write-Warning 'index.html 에 CASES:START / CASES:END 표시가 없어 메인 시공사례를 바꾸지 못했습니다.' }
 [IO.File]::WriteAllText((Join-Path $Out 'index.html'), $newIndex, $Utf8)
 
