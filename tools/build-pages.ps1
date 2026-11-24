@@ -667,6 +667,7 @@ $SvcTypeNote = @{
   }
 }
 $ComboCount = 0
+$ComboIndexed = 0
 
 $n = 0
 foreach ($sd in $Sidos) {
@@ -831,14 +832,19 @@ $sibSvcBlock
     </section>
 "@
       $ccrumbs = $crumbs + , @($sname, $url)
+      # 검색에 남기는 지역×서비스 페이지: 서울 전체 + 실제 시공사례가 있는 곳
+      # 나머지는 내용이 비슷한 페이지가 너무 많아지지 않도록 noindex (링크는 그대로 따라감)
+      $hasCase = @($Cases | Where-Object { $_.Sido -eq $sd.Short -and $_.Area -eq $a -and $_.Svc.Slug -eq $svc.Slug }).Count -gt 0
+      $comboIndex = ($sd.Short -eq '서울') -or $hasCase
       Write-Page $url (Layout @{
         Path = $url; Crumbs = $ccrumbs
         Title = "$label $sname | 무료 현장 견적 - 바른철거"
         Desc = "$full $sname 전문 바른철거. $($svc.Short) 연중무휴 상담 $Tel."
         H1 = "$label <em>$sname</em>"; Lead = $clead
-        Body = $cbody; Where = "$label $sname"
-      })
+        Body = $cbody; Where = "$label $sname"; NoIndex = (-not $comboIndex)
+      }) (-not $comboIndex)
       $ComboCount++
+      if ($comboIndex) { $ComboIndexed++ }
     }
   }
 }
@@ -1205,4 +1211,4 @@ foreach ($u in $urls) {
 [void]$xml.AppendLine('</urlset>')
 [IO.File]::WriteAllText((Join-Path $Out 'sitemap.xml'), $xml.ToString(), $Utf8)
 
-Write-Host "완료: 페이지 $($Sitemap.Count)개 생성 (서비스 $($Services.Count + 1), 지역 $($Sitemap.Count - $Services.Count - 1 - $ComboCount), 지역×서비스 $ComboCount), sitemap URL $($urls.Count)개"
+Write-Host "완료: sitemap URL $($urls.Count)개 / 지역×서비스 $($ComboCount)개 중 검색 노출 $($ComboIndexed)개 (나머지 noindex)"
