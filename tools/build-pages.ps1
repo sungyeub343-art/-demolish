@@ -148,12 +148,20 @@ function AreaUrl($sd, [string]$a) { "/지역/$($sd.Short)/$a/" }
 function AreaLabel($sd, [string]$a) { if ($sd.Short -eq '세종') { '세종시' } else { "$($sd.Short) $a" } }
 
 $Sitemap = New-Object System.Collections.Generic.List[string]
+$PageHash = @{}
+function Get-PageHash([string]$html) {
+  # 제목·설명·본문만 비교 (헤더·푸터, '다른 글' 목록이 바뀐 것은 수정으로 치지 않음)
+  $part = [regex]::Match($html, '<title>.*?</title>').Value + [regex]::Match($html, '<meta name="description"[^\n]*').Value
+  $part += [regex]::Match($html, '(?s)<main.*?(?=<!--more-->|</main>)').Value
+  $sha = [Security.Cryptography.SHA1]::Create()
+  -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($part -replace "`r", ''))) | ForEach-Object { $_.ToString('x2') })
+}
 
 function Write-Page([string]$path, [string]$html, [bool]$noMap = $false) {
   $file = Join-Path $Out (($path.Trim('/') -replace '/', '\') + '\index.html')
   New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
   [IO.File]::WriteAllText($file, $html, $Utf8)
-  if (-not $noMap) { $Sitemap.Add($path) }
+  if (-not $noMap) { $Sitemap.Add($path); $PageHash[$path] = Get-PageHash $html }
 }
 
 function Faq-Html($items) {
@@ -206,32 +214,35 @@ function Contact-Html([string]$where) {
 "@
 }
 
+function Attr([string]$s) { $s -replace '"', '&quot;' }
+function Json([string]$s) { $s -replace '\\', '\\' -replace '"', '\"' }
+
 function Layout($o) {
   $canon = $Site + (Enc $o.Path)
   $crumbs = @(, @('홈', '/')) + $o.Crumbs
   $crumbHtml = (($crumbs | ForEach-Object { "<a href=""$($_[1])"">$($_[0])</a>" }) -join ' <span aria-hidden="true">›</span> ')
   $i = 0
-  $ld = ($crumbs | ForEach-Object { $i++; "{""@type"":""ListItem"",""position"":$i,""name"":""$($_[0])"",""item"":""$Site$(Enc $_[1])""}" }) -join ','
+  $ld = ($crumbs | ForEach-Object { $i++; "{""@type"":""ListItem"",""position"":$i,""name"":""$(Json $_[0])"",""item"":""$Site$(Enc $_[1])""}" }) -join ','
   @"
 <!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>$($o.Title)</title>
-  <meta name="description" content="$($o.Desc)">
+  <title>$(Attr $o.Title)</title>
+  <meta name="description" content="$(Attr $o.Desc)">
 $(if ($o.NoIndex) { '  <meta name="robots" content="noindex, follow">' })
   <link rel="canonical" href="$canon">
   <link rel="alternate" type="application/rss+xml" title="바른철거 시공사례" href="$Site/rss.xml">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="바른철거">
   <meta property="og:locale" content="ko_KR">
-  <meta property="og:title" content="$($o.Title)">
-  <meta property="og:description" content="$($o.Desc)">
+  <meta property="og:title" content="$(Attr $o.Title)">
+  <meta property="og:description" content="$(Attr $o.Desc)">
   <meta property="og:url" content="$canon">
   <meta property="og:image" content="$(if ($o.Image) { $Site + (Enc $o.Image) } else { "$Site/images/og-image.png" })">
   <link rel="icon" href="/favicon.ico" sizes="any">
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="theme-color" content="#16181d">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
@@ -393,9 +404,50 @@ if (Test-Path $GuidesFile) {
 }
 
 # 모든 페이지 아래쪽(footer)에 들어가는 철거 가이드 링크
-$FooterLinks = if ($Guides.Count) {
-  '<p class="footer__links"><a href="/철거가이드/">철거 가이드</a> · ' + ((@($Guides) | ForEach-Object { "<a href=""$($_.Url)"">$($_.Short)</a>" }) -join ' · ') + ' · <a href="/시공사례/">시공사례</a> · <a href="/뉴스/">철거 뉴스</a></p>'
-} else { '' }
+$FooterLinks = '<p class="footer__links">' + ((@($Services) | ForEach-Object { "<a href=""$(ServiceUrl $_)"">$($_.Name -replace ' · ', '·')</a>" }) -join ' · ') + ' · <a href="/지역/">지역별 철거</a> · <a href="/시공사례/">시공사례</a> · <a href="/철거가이드/">철거 가이드</a> · <a href="/뉴스/">철거 뉴스</a></p>'
+
+# 가이드 글이 어떤 서비스와 관련 있는지 (서로 링크를 걸 때 씀. 첫 번째가 대표 서비스)
+$GuideServices = @{
+  '철거-비용-결정-요소' = '상가-원상복구 아파트-주택-철거 인테리어-내부철거 건물-해체 콘크리트-부분철거 폐기물-처리'
+  '상가-원상복구-범위' = '상가-원상복구 인테리어-내부철거'
+  '폐업-점포철거비-지원' = '상가-원상복구 인테리어-내부철거'
+  '식당-주방-철거-준비' = '상가-원상복구 인테리어-내부철거'
+  '아파트-인테리어-철거-준비' = '아파트-주택-철거 인테리어-내부철거'
+  '아파트-벽-철거-내력벽-확인' = '아파트-주택-철거 콘크리트-부분철거'
+  '건물-해체-허가-신고-기준' = '건물-해체'
+  '해체공사-감리-역할' = '건물-해체'
+  '건축물-멸실신고-방법' = '건물-해체'
+  '빈집-철거-지원사업-신청' = '건물-해체 아파트-주택-철거'
+  '슬레이트-지붕-철거-지원사업' = '건물-해체'
+  '철거-전-석면조사' = '건물-해체 인테리어-내부철거 아파트-주택-철거'
+  '철거-이웃-건물-피해-예방' = '건물-해체 콘크리트-부분철거'
+  '철거-공사-소음-먼지-기준' = '건물-해체 콘크리트-부분철거 아파트-주택-철거'
+  '철거-공사-도로점용허가' = '건물-해체'
+  '공장-창고-설비-철거-체크리스트' = '건물-해체 폐기물-처리'
+  '화재-피해-건물-철거-정리' = '건물-해체 폐기물-처리'
+  '철거-폐기물-5톤-기준-처리' = '폐기물-처리'
+  '철거-폐기물-불법투기-주의' = '폐기물-처리'
+  '대형폐기물-폐가전-버리는-방법' = '폐기물-처리'
+  '철거-업체-선택-체크리스트' = '인테리어-내부철거 상가-원상복구 건물-해체 콘크리트-부분철거'
+  '철거-공사-진행-순서' = '인테리어-내부철거 콘크리트-부분철거'
+  '철거-전-전기-수도-가스-정리' = '인테리어-내부철거 건물-해체'
+}
+function Get-GuideSvcs($gd) {
+  $k = $gd.Url.Trim('/').Split('/')[1]
+  if ($GuideServices.ContainsKey($k)) { @($GuideServices[$k].Split(' ')) } else { @() }
+}
+# 대표 서비스인 글 먼저, 그다음 관련 글
+function Get-GuidesFor([string]$slug) {
+  $first = @($Guides | Where-Object { @(Get-GuideSvcs $_)[0] -eq $slug })
+  $rest = @($Guides | Where-Object { @(Get-GuideSvcs $_) -contains $slug -and @(Get-GuideSvcs $_)[0] -ne $slug })
+  @($first + $rest | Select-Object -First 5)
+}
+function GuideLinks-Html([string]$slug, [string]$heading) {
+  $gs = @(Get-GuidesFor $slug)
+  if (-not $gs.Count) { return '' }
+  $lis = ($gs | ForEach-Object { "<li><a href=""$($_.Url)"">$($_.Title)</a></li>" }) -join ''
+  "<div class=""case-area""><h2>$heading</h2><ul>$lis</ul></div>"
+}
 
 function CaseCard-Html($c) {
   $img = if ($c.Photos.Count) { "<img class=""case-card__img"" src=""$($c.Photos[0])"" alt=""$($c.Title)"" loading=""lazy"">" } else { '<div class="case-card__img case-card__img--empty">바른철거</div>' }
@@ -505,7 +557,8 @@ foreach ($s in $Services) {
         </div>
       </div>
     </section>
-$ProcessHtml
+$(AreaCases-Html @($Cases | Where-Object { $_.Svc.Slug -eq $s.Slug }) "$($s.Name) 시공사례")
+$($ProcessHtml -replace 'section section--gray', 'section')
     <section class="section" id="faq">
       <div class="container container--narrow">
         <div class="section__head">
@@ -515,6 +568,7 @@ $ProcessHtml
         <div class="faq">
 $(Faq-Html $s.Faq)
         </div>
+        $(GuideLinks-Html $s.Slug "$($s.Name) 전에 읽어 보세요")
       </div>
     </section>
     <section class="section section--gray">
@@ -531,9 +585,12 @@ $(Faq-Html $s.Faq)
       </div>
     </section>
 "@
+  $sn = $s.Name -replace ' · ', '·'
+  $svcLd = "  <script type=""application/ld+json"">{""@context"":""https://schema.org"",""@type"":""Service"",""name"":""$sn"",""serviceType"":""$sn"",""description"":""$(Json $s.Short)"",""url"":""$Site$(Enc (ServiceUrl $s))"",""areaServed"":{""@type"":""Country"",""name"":""대한민국""},""provider"":{""@type"":""HomeAndConstructionBusiness"",""@id"":""$Site/#business"",""name"":""바른철거"",""url"":""$Site/"",""telephone"":""+82-10-3946-3614""}}</script>"
   Write-Page (ServiceUrl $s) (Layout @{
+    ExtraHead = $svcLd
     Path = (ServiceUrl $s); Crumbs = @(@('서비스', '/서비스/'), @($s.Name, (ServiceUrl $s)))
-    Title = "$($s.Name) | 전국 출장 무료 견적 - 바른철거"
+    Title = "$($s.Name -replace ' · ', '·') 업체 | 무료 현장 견적 - 바른철거"
     Desc = "바른철거 $($s.Name). $($s.Short) 전국 출장, 연중무휴 무료 현장 견적 $Tel."
     H1 = "$($s.Icon) $($s.Name)"; Lead = $s.Lead
     Body = $body; Where = ''
@@ -883,7 +940,7 @@ $pager
     Write-Page $path (Layout @{
       Path = $path; Crumbs = $pc
       Title = "$name$suffix | 철거 현장 후기 - 바른철거"
-      Desc = $desc
+      Desc = "$desc$suffix"
       H1 = $(if ($current) { "$name <em>시공사례</em>" } else { '<em>시공사례</em>' })
       Lead = '바른철거가 직접 작업한 현장의 사진과 작업 내용입니다.'
       Body = $body; Where = ''; NoIndex = ($list.Count -eq 0)
@@ -938,6 +995,7 @@ foreach ($c in $Cases) {
   $related = @($Cases | Where-Object { $_.Url -ne $c.Url -and $_.Svc.Slug -eq $c.Svc.Slug } | Select-Object -First 3)
   if ($related.Count -lt 3) { $related += @($Cases | Where-Object { $_.Url -ne $c.Url -and $_.Svc.Slug -ne $c.Svc.Slug } | Select-Object -First (3 - $related.Count)) }
   $relatedHtml = if ($related.Count) { @"
+    <!--more-->
     <section class="section section--gray">
       <div class="container">
         <div class="section__head">
@@ -959,6 +1017,7 @@ $(CaseGrid-Html $related)
           $gallery
           $quote
         </div>
+        $(GuideLinks-Html $c.Svc.Slug "$($c.SvcName) 관련 가이드")
 $seoulHtml
         <div class="case-post__links">
           <a href="/시공사례/" class="btn btn--outline">← 시공사례 목록</a>
@@ -969,7 +1028,7 @@ $seoulHtml
 $relatedHtml
 "@
   $jt = $c.Title -replace '\\', '' -replace '"', '\"'
-  $dateLd = if ($c.Date) { ',"datePublished":"' + $c.Date + '"' } else { '' }
+  $dateLd = if ($c.Posted) { ',"datePublished":"' + $c.Posted + '"' } else { '' }
   $imgLd = if ($c.Photos.Count) { ",""image"":""$Site$(Enc $c.Photos[0])""" } else { '' }
   $ld = "  <script type=""application/ld+json"">{""@context"":""https://schema.org"",""@type"":""Article"",""headline"":""$jt""$dateLd$imgLd,""author"":{""@type"":""Organization"",""name"":""바른철거""},""publisher"":{""@type"":""Organization"",""name"":""바른철거"",""logo"":{""@type"":""ImageObject"",""url"":""$Site/images/logo.png""}},""mainEntityOfPage"":""$Site$(Enc $c.Url)""}</script>"
 
@@ -1066,7 +1125,13 @@ foreach ($gd in $Guides) {
     if ($s.ListFirst) { "$h$ls$ps" } else { "$h$ps$ls" }
   }
   $refs = if ($gd.Refs.Count) { '<p class="news-source">참고 자료<br>' + ((@($gd.Refs) | ForEach-Object { "· <a href=""$($_.Url)"" target=""_blank"" rel=""noopener nofollow"">$($_.Name) ↗</a>" }) -join '<br>') + '<br><small>법 기준과 지자체 절차는 바뀔 수 있습니다. 공사 전에 관할 기관에 꼭 확인해 주세요.</small></p>' } else { '' }
-  $others = @($Guides | Where-Object { $_.Url -ne $gd.Url })
+  $gsv = @(Get-GuideSvcs $gd)
+  $same = @(); if ($gsv.Count) { $same = @($Guides | Where-Object { $_.Url -ne $gd.Url -and @(Get-GuideSvcs $_) -contains $gsv[0] }) }
+  $others = @(@($same) + @($Guides | Where-Object { $_.Url -ne $gd.Url -and $same -notcontains $_ }) | Select-Object -First 5)
+  $svcChips = ($gsv | ForEach-Object { $sv = $ServiceBySlug[$_]; "<a class=""chip"" href=""$(ServiceUrl $sv)"">$($sv.Name -replace ' · ', '·')</a>" }) -join ''
+  $svcBlock = if ($svcChips) { "<div class=""case-area""><h2>관련 철거 서비스</h2><div class=""chips"">$svcChips</div></div>" } else { '' }
+  $gCases = @(); if ($gsv.Count) { $gCases = @($Cases | Where-Object { $_.Svc.Slug -eq $gsv[0] } | Select-Object -First 3) }
+  $gCasesHtml = if ($gCases.Count) { "<div class=""news-list--more""><h2>관련 시공사례</h2>`n$(CaseGrid-Html $gCases)</div>" } else { '' }
   $othersHtml = if ($others.Count) { "<div class=""news-list news-list--more""><h2>다른 철거 가이드</h2>$((@($others) | ForEach-Object { GuideItem-Html $_ }) -join '')</div>" } else { '' }
   $body = @"
     <section class="section">
@@ -1076,6 +1141,9 @@ foreach ($gd in $Guides) {
           $refs
         </div>
         <div class="case-area"><h2>철거 상담</h2><p>현장 사진을 보내 주시면 필요한 절차와 예상 작업 범위를 안내해 드립니다. 서울 전 지역·전국 출장, 연중무휴 상담 <a href="tel:$Tel">$Tel</a></p></div>
+        $svcBlock
+        <!--more-->
+        $gCasesHtml
         $othersHtml
         <div class="case-post__links">
           <a href="/철거가이드/" class="btn btn--outline">← 철거 가이드 목록</a>
@@ -1089,7 +1157,7 @@ foreach ($gd in $Guides) {
   Write-Page $gd.Url (Layout @{
     Path = $gd.Url
     Crumbs = @(@('철거 가이드', '/철거가이드/'), @($gd.Title, $gd.Url))
-    Title = "$($gd.Title) | 바른철거 철거 가이드"
+    Title = "$($gd.Title) - 바른철거"
     Desc = $gd.Summary
     H1 = $gd.Title; Lead = "<span class=""work__tag"">철거 가이드</span><br>$($gd.Summary)"
     Body = $body; Where = ''; ExtraHead = $ld
@@ -1142,6 +1210,7 @@ foreach ($n in $News) {
           <p class="news-source">출처: $($n.Source) · <a href="$($n.SrcUrl)" target="_blank" rel="noopener nofollow">원문 기사 보기 ↗</a><br><small>위 내용은 바른철거가 원문 기사를 요약한 것입니다. 정확한 내용은 원문을 확인해 주세요.</small></p>
         </div>
         $note
+        <!--more-->
         $othersHtml
         <div class="case-post__links">
           <a href="/뉴스/" class="btn btn--outline">← 철거 뉴스 목록</a>
@@ -1155,12 +1224,23 @@ foreach ($n in $News) {
   Write-Page $n.Url (Layout @{
     Path = $n.Url
     Crumbs = @(@('철거 뉴스', '/뉴스/'), @($n.Title, $n.Url))
-    Title = "$($n.Title) | 바른철거 철거 뉴스"
+    Title = "$($n.Title) - 바른철거"
     Desc = $n.Summary
     H1 = $n.Title; Lead = "<span class=""work__tag"">철거 뉴스</span>$($n.Date -replace '-', '.') · $($n.Source)<br>$($n.Summary)"
     Body = $body; Where = ''; ExtraHead = $ld
   })
 }
+
+# ---------------------------------------------------------
+# 6-3) 404.html  (없는 주소로 들어온 방문자 안내)
+# ---------------------------------------------------------
+$nf = Layout @{
+  Path = '/404.html'; Crumbs = @(); NoIndex = $true
+  Title = '페이지를 찾을 수 없습니다 - 바른철거'; Desc = '주소가 바뀌었거나 없는 페이지입니다.'
+  H1 = '페이지를 찾을 수 없습니다'; Lead = '주소가 바뀌었거나 없는 페이지입니다. 아래에서 찾으시는 내용을 선택해 주세요.'
+  Body = "    <section class=""section""><div class=""container"">`n$(ServiceCards-Html '')`n    </div></section>"; Where = ''
+}
+[IO.File]::WriteAllText((Join-Path $Out '404.html'), $nf, $Utf8)
 
 # ---------------------------------------------------------
 # 7) rss.xml  (네이버 서치어드바이저 RSS 제출용: 시공사례 + 서비스 안내)
@@ -1200,12 +1280,26 @@ foreach ($it in ($items | Sort-Object @{ Expression = { $_.Date }; Descending = 
 # 8) sitemap.xml
 # ---------------------------------------------------------
 $urls = @('/') + $Sitemap
+$PageHash['/'] = Get-PageHash $newIndex
+# tools\lastmod.tsv : 페이지별 (주소, 내용 지문, 마지막 수정일). 자동으로 관리되니 직접 고치지 마세요.
+$LastmodFile = Join-Path $PSScriptRoot 'lastmod.tsv'
+$Lastmod = @{}; $oldMod = @{}
+if (Test-Path $LastmodFile) {
+  foreach ($line in [IO.File]::ReadAllLines($LastmodFile, $Utf8)) { $x = $line.Split("`t"); if ($x.Count -eq 3) { $oldMod[$x[0]] = $x } }
+}
+foreach ($u in $urls) {
+  $Lastmod[$u] = if ($oldMod.ContainsKey($u) -and $oldMod[$u][1] -eq $PageHash[$u]) { $oldMod[$u][2] } else { $Today }
+}
+if ($Out -eq $Root) { [IO.File]::WriteAllLines($LastmodFile, [string[]]@($urls | ForEach-Object { "$_`t$($PageHash[$_])`t$($Lastmod[$_])" }), $Utf8) }
+$CaseImg = @{}
+foreach ($c in $Cases) { if ($c.Photos.Count) { $CaseImg[$c.Url] = $c.Photos } }
 $xml = New-Object System.Text.StringBuilder
 [void]$xml.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
-[void]$xml.AppendLine('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
+[void]$xml.AppendLine('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">')
 foreach ($u in $urls) {
   $pri = if ($u -eq '/') { '1.0' } elseif ($u -match '^/서비스/') { '0.8' } elseif (($u.Trim('/').Split('/')).Count -le 2) { '0.7' } elseif (($u.Trim('/').Split('/')).Count -eq 3) { '0.6' } else { '0.5' }
-  [void]$xml.AppendLine("  <url><loc>$Site$(Enc $u)</loc><lastmod>$Today</lastmod><priority>$pri</priority></url>")
+  $imgs = if ($CaseImg.ContainsKey($u)) { ($CaseImg[$u] | ForEach-Object { "<image:image><image:loc>$Site$(Enc $_)</image:loc></image:image>" }) -join '' } else { '' }
+  [void]$xml.AppendLine("  <url><loc>$Site$(Enc $u)</loc><lastmod>$($Lastmod[$u])</lastmod><priority>$pri</priority>$imgs</url>")
 }
 [void]$xml.AppendLine('</urlset>')
 [IO.File]::WriteAllText((Join-Path $Out 'sitemap.xml'), $xml.ToString(), $Utf8)

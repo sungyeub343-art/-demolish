@@ -427,3 +427,9 @@ a.service { display: block; color: inherit; }
   .quick-bar__call { background: var(--primary); color: var(--dark); }
   .quick-bar__sms { background: var(--dark); color: var(--white); }
 }
+.hero__title .hero__eyebrow { font-size: 16px; line-height: 1.5; }
+@media (max-width: 480px) { .hero__title .hero__eyebrow { font-size: 13px; letter-spacing: 0; } }
+.case-area ul { list-style: disc; padding-left: 1.3em; margin: 0; }
+.case-area li { margin-bottom: 8px; line-height: 1.6; }
+.case-area li a { text-decoration: underline; text-underline-offset: 3px; }
+.case-post .case-card h3 { margin-top: 0; }
