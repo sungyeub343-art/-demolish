@@ -157,11 +157,12 @@ function Get-PageHash([string]$html) {
   -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($part -replace "`r", ''))) | ForEach-Object { $_.ToString('x2') })
 }
 
-function Write-Page([string]$path, [string]$html, [bool]$noMap = $false) {
+$SitemapNaver = New-Object System.Collections.Generic.List[string]
+function Write-Page([string]$path, [string]$html, [bool]$noMap = $false, [bool]$naverOnly = $false) {
   $file = Join-Path $Out (($path.Trim('/') -replace '/', '\') + '\index.html')
   New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
   [IO.File]::WriteAllText($file, $html, $Utf8)
-  if (-not $noMap) { $Sitemap.Add($path); $PageHash[$path] = Get-PageHash $html }
+  if ($naverOnly) { $SitemapNaver.Add($path); $PageHash[$path] = Get-PageHash $html } elseif (-not $noMap) { $Sitemap.Add($path); $PageHash[$path] = Get-PageHash $html }
 }
 
 function Faq-Html($items) {
@@ -231,7 +232,7 @@ function Layout($o) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>$(Attr $o.Title)</title>
   <meta name="description" content="$(Attr $o.Desc)">
-$(if ($o.NoIndex) { '  <meta name="robots" content="noindex, follow">' })
+$(if ($o.NoIndex) { '  <meta name="robots" content="noindex, follow">' } elseif ($o.GoogleNoIndex) { '  <meta name="googlebot" content="noindex, follow">' })
   <link rel="canonical" href="$canon">
   <link rel="alternate" type="application/rss+xml" title="바른철거 시공사례" href="$Site/rss.xml">
   <meta property="og:type" content="website">
@@ -404,7 +405,7 @@ if (Test-Path $GuidesFile) {
 }
 
 # 모든 페이지 아래쪽(footer)에 들어가는 철거 가이드 링크
-$FooterLinks = '<p class="footer__links">' + ((@($Services) | ForEach-Object { "<a href=""$(ServiceUrl $_)"">$($_.Name -replace ' · ', '·')</a>" }) -join ' · ') + ' · <a href="/지역/">지역별 철거</a> · <a href="/시공사례/">시공사례</a> · <a href="/철거가이드/">철거 가이드</a> · <a href="/뉴스/">철거 뉴스</a></p>'
+$FooterLinks = '<p class="footer__links">' + ((@($Services) | ForEach-Object { "<a href=""$(ServiceUrl $_)"">$($_.Name -replace ' · ', '·')</a>" }) -join ' · ') + ' · <a href="/지역/">지역별 철거</a> · <a href="/시공사례/">시공사례</a> · <a href="/철거가이드/">철거 가이드</a> · <a href="/뉴스/">철거 뉴스</a> · <a href="/회사소개/">회사 소개</a></p>'
 
 # 가이드 글이 어떤 서비스와 관련 있는지 (서로 링크를 걸 때 씀. 첫 번째가 대표 서비스)
 $GuideServices = @{
@@ -810,13 +811,17 @@ $siblingBlock
 "@
     $crumbs = if ($sd.Short -eq '세종') { @(@('지역별', '/지역/'), @('세종', (SidoUrl $sd)), @('세종시', (AreaUrl $sd $a))) } else { @(@('지역별', '/지역/'), @($sd.Short, (SidoUrl $sd)), @($a, (AreaUrl $sd $a))) }
 
+    # 구글은 지역 이름만 바꾼 비슷한 페이지가 많으면 사이트 전체 평가를 낮출 수 있어(도어웨이 페이지),
+    # 구글에는 서울(사무실 지역) + 실제 시공사례가 있는 지역만 노출. 네이버에는 그대로 노출.
+    $areaGoogle = ($sd.Short -eq '서울') -or (@($Cases | Where-Object { $_.Sido -eq $sd.Short -and $_.Area -eq $a }).Count -gt 0)
     Write-Page (AreaUrl $sd $a) (Layout @{
+      GoogleNoIndex = (-not $areaGoogle)
       Path = (AreaUrl $sd $a); Crumbs = $crumbs
       Title = "$label 철거 | 상가 원상복구·인테리어·건물 해체 - 바른철거"
       Desc = "$full 철거 전문 바른철거. $($j[0]), $($j[1]), $($j[2]), $($j[3]). 연중무휴 무료 현장 견적 $Tel."
       H1 = "$label <em>철거</em>"; Lead = $lead
       Body = $body; Where = $label
-    })
+    }) $false (-not $areaGoogle)
 
     # ----- 5-1) 지역 × 서비스 페이지  /지역/{시도}/{시군구}/{서비스}/ -----
     $areaUrl = AreaUrl $sd $a
@@ -903,8 +908,8 @@ $sibSvcBlock
         Title = "$label $sname | 무료 현장 견적 - 바른철거"
         Desc = "$full $sname 전문 바른철거. $($svc.Short) 연중무휴 상담 $Tel."
         H1 = "$label <em>$sname</em>"; Lead = $clead
-        Body = $cbody; Where = "$label $sname"; NoIndex = (-not $comboIndex)
-      }) (-not $comboIndex)
+        Body = $cbody; Where = "$label $sname"; NoIndex = (-not $comboIndex); GoogleNoIndex = (-not $hasCase)
+      }) (-not $comboIndex) ($comboIndex -and -not $hasCase)
       $ComboCount++
       if ($comboIndex) { $ComboIndexed++ }
     }
@@ -1238,6 +1243,49 @@ foreach ($n in $News) {
 }
 
 # ---------------------------------------------------------
+# 6-4) 회사 소개  /회사소개/  (사실 정보만 적습니다)
+# ---------------------------------------------------------
+$svcLis = (@($Services) | ForEach-Object { "<li><a href=""$(ServiceUrl $_)"">$($_.Name)</a> - $($_.Short)</li>" }) -join ''
+$aboutBody = @"
+    <section class="section">
+      <div class="container case-post">
+        <dl class="case-info">
+          <div><dt>상호</dt><dd>바른철거</dd></div>
+          <div><dt>대표</dt><dd>남성엽</dd></div>
+          <div><dt>주소</dt><dd>서울 동대문구 왕산로 25</dd></div>
+          <div><dt>전화</dt><dd><a href="tel:$Tel">$Tel</a></dd></div>
+          <div><dt>상담</dt><dd>연중무휴</dd></div>
+          <div><dt>출장 지역</dt><dd>서울 전 지역·전국</dd></div>
+        </dl>
+        <div class="prose">
+          <h2>하는 일</h2>
+          <ul>$svcLis</ul>
+          <h2>일하는 방식</h2>
+          <ul>
+            <li>현장을 직접 보고 철거 범위와 폐기물 처리까지 항목별로 적은 견적을 드립니다.</li>
+            <li>견적을 드린 뒤에는 작업 중 임의로 금액을 올리지 않습니다.</li>
+            <li>보양과 분진·소음 관리로 이웃과 건물 피해를 줄입니다.</li>
+            <li>폐기물은 종류별로 나눠 적법하게 처리합니다.</li>
+          </ul>
+          <h2>더 보기</h2>
+          <ul>
+            <li><a href="/시공사례/">시공사례 $($Cases.Count)건</a> - 직접 작업한 현장의 사진과 작업 내용</li>
+            <li><a href="/철거가이드/">철거 가이드 $($Guides.Count)편</a> - 해체 허가, 석면조사, 폐기물 처리 등 철거 전에 알아 둘 내용</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+"@
+Write-Page '/회사소개/' (Layout @{
+  Path = '/회사소개/'; Crumbs = @(, @('회사 소개', '/회사소개/'))
+  Title = '회사 소개 | 철거업체 바른철거 (서울 동대문구)'
+  Desc = "바른철거는 서울 동대문구 왕산로에 있는 철거업체입니다. 상가 원상복구, 인테리어 내부철거, 아파트·주택 철거, 건물 해체, 콘크리트 부분철거, 폐기물 처리. 상담 $Tel."
+  H1 = '바른철거 <em>회사 소개</em>'; Lead = '서울 동대문구에 사무실을 둔 철거 전문 업체입니다. 서울 전 지역과 전국으로 출장합니다.'
+  Body = $aboutBody; Where = ''
+  ExtraHead = "  <script type=""application/ld+json"">{""@context"":""https://schema.org"",""@type"":""AboutPage"",""url"":""$Site$(Enc '/회사소개/')"",""about"":{""@id"":""$Site/#business""}}</script>"
+})
+
+# ---------------------------------------------------------
 # 6-3) 404.html  (없는 주소로 들어온 방문자 안내)
 # ---------------------------------------------------------
 $nf = Layout @{
@@ -1285,7 +1333,7 @@ foreach ($it in ($items | Sort-Object @{ Expression = { $_.Date }; Descending = 
 # ---------------------------------------------------------
 # 8) sitemap.xml
 # ---------------------------------------------------------
-$urls = @('/') + $Sitemap
+$urls = @('/') + $Sitemap; $allUrls = @($urls) + @($SitemapNaver)
 $PageHash['/'] = Get-PageHash $newIndex
 # tools\lastmod.tsv : 페이지별 (주소, 내용 지문, 마지막 수정일). 자동으로 관리되니 직접 고치지 마세요.
 $LastmodFile = Join-Path $PSScriptRoot 'lastmod.tsv'
@@ -1293,21 +1341,25 @@ $Lastmod = @{}; $oldMod = @{}
 if (Test-Path $LastmodFile) {
   foreach ($line in [IO.File]::ReadAllLines($LastmodFile, $Utf8)) { $x = $line.Split("`t"); if ($x.Count -eq 3) { $oldMod[$x[0]] = $x } }
 }
-foreach ($u in $urls) {
+foreach ($u in $allUrls) {
   $Lastmod[$u] = if ($oldMod.ContainsKey($u) -and $oldMod[$u][1] -eq $PageHash[$u]) { $oldMod[$u][2] } else { $Today }
 }
-if ($Out -eq $Root) { [IO.File]::WriteAllLines($LastmodFile, [string[]]@($urls | ForEach-Object { "$_`t$($PageHash[$_])`t$($Lastmod[$_])" }), $Utf8) }
+if ($Out -eq $Root) { [IO.File]::WriteAllLines($LastmodFile, [string[]]@($allUrls | ForEach-Object { "$_`t$($PageHash[$_])`t$($Lastmod[$_])" }), $Utf8) }
 $CaseImg = @{}
 foreach ($c in $Cases) { if ($c.Photos.Count) { $CaseImg[$c.Url] = $c.Photos } }
+function Build-Sitemap($list) {
 $xml = New-Object System.Text.StringBuilder
 [void]$xml.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
 [void]$xml.AppendLine('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">')
-foreach ($u in $urls) {
+foreach ($u in $list) {
   $pri = if ($u -eq '/') { '1.0' } elseif ($u -match '^/서비스/') { '0.8' } elseif (($u.Trim('/').Split('/')).Count -le 2) { '0.7' } elseif (($u.Trim('/').Split('/')).Count -eq 3) { '0.6' } else { '0.5' }
   $imgs = if ($CaseImg.ContainsKey($u)) { ($CaseImg[$u] | ForEach-Object { "<image:image><image:loc>$Site$(Enc $_)</image:loc></image:image>" }) -join '' } else { '' }
   [void]$xml.AppendLine("  <url><loc>$Site$(Enc $u)</loc><lastmod>$($Lastmod[$u])</lastmod><priority>$pri</priority>$imgs</url>")
 }
 [void]$xml.AppendLine('</urlset>')
-[IO.File]::WriteAllText((Join-Path $Out 'sitemap.xml'), $xml.ToString(), $Utf8)
+$xml.ToString()
+}
+[IO.File]::WriteAllText((Join-Path $Out 'sitemap.xml'), (Build-Sitemap $urls), $Utf8)
+[IO.File]::WriteAllText((Join-Path $Out 'sitemap-naver.xml'), (Build-Sitemap $allUrls), $Utf8)
 
-Write-Host "완료: sitemap URL $($urls.Count)개 / 지역×서비스 $($ComboCount)개 중 검색 노출 $($ComboIndexed)개 (나머지 noindex)"
+Write-Host "완료: sitemap URL $($urls.Count)개 (네이버용 $($allUrls.Count)개) / 지역×서비스 $($ComboCount)개 중 검색 노출 $($ComboIndexed)개 (나머지 noindex)"
