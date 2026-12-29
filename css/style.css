@@ -94,13 +94,20 @@ button { font: inherit; cursor: pointer; border: 0; background: none; }
   display: flex; align-items: center; color: var(--white); overflow: hidden;
   background: var(--dark);
 }
-/* TODO: 대표 현장 사진이 있으면 아래 background 에 url('../images/hero.jpg') 를 추가하세요
-   예) background: linear-gradient(...), url('../images/hero.jpg') center/cover; */
 .hero__bg {
   position: absolute; inset: 0;
   background:
-    linear-gradient(115deg, rgba(22,24,29,.95) 35%, rgba(22,24,29,.55)),
-    repeating-linear-gradient(-45deg, #1d2026 0 22px, #23262d 22px 44px);
+    linear-gradient(100deg, rgba(22,24,29,.88) 0%, rgba(22,24,29,.7) 40%, rgba(22,24,29,.25) 75%, rgba(22,24,29,.1) 100%),
+    url('../images/hero.jpg') 65% center / cover no-repeat,
+    var(--dark);
+}
+@media (max-width: 768px) {
+  .hero__bg {
+    background:
+      linear-gradient(180deg, rgba(22,24,29,.72) 0%, rgba(22,24,29,.82) 100%),
+      url('../images/hero.jpg') 55% center / cover no-repeat,
+      var(--dark);
+  }
 }
 .hero__bg::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 10px;
