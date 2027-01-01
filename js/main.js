@@ -1,3 +1,13 @@
+// 방문 통계 (site-stats)
+(function () {
+  try {
+    var s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://site-stats.verdi54321.workers.dev/v.js';
+    document.head.appendChild(s);
+  } catch (e) {}
+})();
+
 // 헤더: 스크롤 시 배경색
 const header = document.getElementById('header');
 const onScroll = () => header.classList.toggle('is-scrolled', window.scrollY > 40);
