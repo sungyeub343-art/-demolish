@@ -11,13 +11,18 @@ param([string]$Only = '')
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Key = '09a122bb2847fbb68624d4de2da11e3a'
-$xml = [xml](Get-Content (Join-Path $Root 'sitemap.xml') -Encoding UTF8 -Raw)
+# 네이버용 사이트맵이 전체 주소(구글용 + 지역 페이지)를 담고 있어 이쪽을 씁니다
+$xml = [xml](Get-Content (Join-Path $Root 'sitemap-naver.xml') -Encoding UTF8 -Raw)
 $urls = @($xml.urlset.url | ForEach-Object { $_.loc })
 if ($Only) { $enc = [Uri]::EscapeDataString($Only); $urls = @($urls | Where-Object { $_ -like "*$enc*" }) }
-$body = @{ host = 'demolish.co.kr'; key = $Key; keyLocation = "https://demolish.co.kr/$Key.txt"; urlList = $urls } | ConvertTo-Json -Depth 3
-foreach ($ep in 'https://searchadvisor.naver.com/indexnow', 'https://api.indexnow.org/indexnow') {
-  try {
-    $r = Invoke-WebRequest -Uri $ep -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -UseBasicParsing
-    Write-Host "$ep -> $($r.StatusCode) ($($urls.Count)개 주소)"
-  } catch { Write-Host "$ep -> 실패: $($_.Exception.Message)" }
+# 한 번에 너무 많이 보내면 네이버가 거절(403)하므로 100개씩 나눠 보냅니다
+for ($i = 0; $i -lt $urls.Count; $i += 100) {
+  $chunk = @($urls[$i..([Math]::Min($i + 99, $urls.Count - 1))])
+  $body = @{ host = 'demolish.co.kr'; key = $Key; keyLocation = "https://demolish.co.kr/$Key.txt"; urlList = $chunk } | ConvertTo-Json -Depth 3
+  foreach ($ep in 'https://searchadvisor.naver.com/indexnow', 'https://api.indexnow.org/indexnow') {
+    try {
+      $r = Invoke-WebRequest -Uri $ep -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -UseBasicParsing
+      Write-Host "$ep -> $($r.StatusCode) ($($chunk.Count)개 주소)"
+    } catch { Write-Host "$ep -> 실패: $($_.Exception.Message)" }
+  }
 }
